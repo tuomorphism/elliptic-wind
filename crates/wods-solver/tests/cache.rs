@@ -38,7 +38,7 @@ fn config() -> SolverConfig {
 }
 
 fn scene<'a>(obstacles: &'a [Polygon], g: &'a (dyn Fn(Vec2) -> f64 + Sync), version: u64) -> Scene<'a> {
-    Scene { min: MIN, max: MAX, obstacles, dirichlet: g, source: None, data_version: version }
+    Scene { min: MIN, max: MAX, obstacles, dirichlet: g, source: None, flux: None, data_version: version }
 }
 
 fn bits(v: &[f64]) -> Vec<u64> {

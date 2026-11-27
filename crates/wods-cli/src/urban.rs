@@ -3,6 +3,11 @@
 //! Wind of 1 m/s towards `heading` (clockwise from north): `φ = U · x` on the
 //! outer box (Dirichlet), zero flux on every wall. The box is the footprint
 //! bounds grown by `margin` and rounded up to whole tiles.
+//!
+//! By default the solver works on the disturbance `ψ = φ − U·x`: `ψ = 0` on
+//! the box and `∂ψ/∂n = −U·n` on walls, so walk values vary on the scale of a
+//! building rather than the whole domain. Velocity is `U + ∇ψ`, potential
+//! `U·x + ψ`. `--direct` solves `φ` itself.
 
 use std::{fs, path::Path, time::Instant};
 
@@ -22,6 +27,7 @@ pub fn run(
     samples: u64,
     heading: f64,
     seed: u64,
+    disturbance: bool,
     export: Option<(&Path, f64, u64)>,
 ) -> Result<()> {
     ensure!(tile > 0.0 && spacing > 0.0 && margin > 0.0, "tile, spacing and margin must be positive");
@@ -41,6 +47,9 @@ pub fn run(
     let h = heading.to_radians();
     let wind = Vec2::new(h.sin(), h.cos());
     let phi = move |p: Vec2| wind.dot(p);
+    let zero = |_: Vec2| 0.0;
+    let flux = move |_: Vec2, n: Vec2| -wind.dot(n);
+    let model = Model { disturbance, wind };
     eprintln!(
         "{} obstacles, box {:.0} × {:.0} m, {nx} × {ny} tiles of {tile} m, loaded in {:.2}s",
         prep.obstacles.len(),
@@ -50,7 +59,12 @@ pub fn run(
     );
 
     let scale = (max - min).length();
-    let scene = Scene { min, max, obstacles: &prep.obstacles, dirichlet: &phi, source: None, data_version: 0 };
+    let scene = if disturbance {
+        Scene { min, max, obstacles: &prep.obstacles, dirichlet: &zero, source: None, flux: Some(&flux), data_version: 1 }
+    } else {
+        Scene { min, max, obstacles: &prep.obstacles, dirichlet: &phi, source: None, flux: None, data_version: 0 }
+    };
+    eprintln!("model: {}", if disturbance { "disturbance ψ = φ − U·x" } else { "direct φ" });
     let cfg = SolverConfig {
         layout: LayoutConfig { nx, ny, node_spacing: spacing, wall_offset: 1e-6 * scale },
         walk: WalkConfig::for_scale(scale),
@@ -64,7 +78,7 @@ pub fn run(
     let mut sorted = se.clone();
     sorted.sort_by(f64::total_cmp);
     eprintln!(
-        "{} nodes in {} domains; walks {:.1}s, solve {:.2}s, {:.1} steps/walk; node σ median {:.3} max {:.3} (φ spans {:.0})",
+        "{} nodes in {} domains; walks {:.1}s, solve {:.2}s, {:.1} steps/walk; node σ median {:.3} max {:.3} (U·x spans {:.0})",
         s.layout.nodes.len(),
         r.domains,
         r.walk_seconds,
@@ -76,7 +90,7 @@ pub fn run(
     );
 
     if let Some((out, grid, pairs)) = export {
-        return export_bundle(&data, &prep, &s, out, grid, pairs, wind, tile);
+        return export_bundle(&data, &prep, &s, out, grid, pairs, model, tile);
     }
 
     // Velocity at street points on a coarse lattice (≥ 2 m from walls).
@@ -85,7 +99,7 @@ pub fn run(
         .map(|i| min + (max - min) * Vec2::new((i % 40) as f64 + 0.5, (i / 40) as f64 + 0.5) / Vec2::new(40.0, 30.0))
         .filter(|&p| !s.layout.in_obstacle(p) && prep.obstacles.iter().all(|o| o.segments().all(|e| e.distance(p) > 2.0)))
         .collect();
-    let v = s.gradient(&pts, 256, 2.0)?;
+    let v = model.velocity(s.gradient(&pts, 256, 2.0)?);
     let mut sw: Vec<f64> = v.iter().map(|g| g.walk_std_error.length()).collect();
     let mut si: Vec<f64> = v.iter().map(|g| g.interface_std_error.length()).collect();
     let mut speed: Vec<f64> = v.iter().map(|g| g.mean.length()).collect();
@@ -103,6 +117,26 @@ pub fn run(
         si[si.len() * 9 / 10]
     );
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Model {
+    disturbance: bool,
+    wind: Vec2,
+}
+
+impl Model {
+    /// Turn solver gradients into velocities (add `U` for the disturbance).
+    fn velocity(&self, mut g: Vec<wods_solver::GradientPoint>) -> Vec<wods_solver::GradientPoint> {
+        if self.disturbance {
+            g.iter_mut().for_each(|p| p.mean += self.wind);
+        }
+        g
+    }
+
+    fn potential(&self, p: Vec2, value: f64) -> f64 {
+        if self.disturbance { value + self.wind.dot(p) } else { value }
+    }
 }
 
 /// Distance from `p` to the nearest wall (∞ if none within the search box).
@@ -125,9 +159,10 @@ fn export_bundle(
     out: &Path,
     grid: f64,
     pairs: u64,
-    wind: Vec2,
+    model: Model,
     tile: f64,
 ) -> Result<()> {
+    let wind = model.wind;
     let (min, max) = (s.scene.min, s.scene.max);
     let (gx, gy) = (((max.x - min.x) / grid).round() as usize, ((max.y - min.y) / grid).round() as usize);
     let cells: Vec<Vec2> =
@@ -139,18 +174,18 @@ fn export_bundle(
         .collect();
     let pts: Vec<Vec2> = cells.iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| *p).collect();
     let t0 = Instant::now();
-    let v = s.gradient(&pts, pairs, 2.0)?;
+    let v = model.velocity(s.gradient(&pts, pairs, 2.0)?);
     let phi = s.evaluate(&pts, pairs)?;
     eprintln!("velocity + potential at {} of {} cells in {:.1}s", pts.len(), cells.len(), t0.elapsed().as_secs_f64());
-    let mut it = v.iter().zip(&phi);
+    let mut it = v.iter().zip(phi.iter().zip(&pts));
     let r = |x: f64, d: i32| (x * 10f64.powi(d)).round() / 10f64.powi(d);
     let field: Vec<Option<[f64; 6]>> = keep
         .iter()
         .map(|&k| {
             k.then(|| {
-                let (g, p) = it.next().expect("one estimate per kept cell");
+                let (g, (p, x)) = it.next().expect("one estimate per kept cell");
                 let se = g.std_error;
-                [r(g.mean.x, 4), r(g.mean.y, 4), r(se.x.hypot(se.y), 4), r(g.interface_std_error.length(), 4), r(p.mean, 2), r(g.radius, 2)]
+                [r(g.mean.x, 4), r(g.mean.y, 4), r(se.x.hypot(se.y), 4), r(g.interface_std_error.length(), 4), r(model.potential(*x, p.mean), 2), r(g.radius, 2)]
             })
         })
         .collect();
@@ -186,6 +221,7 @@ fn export_bundle(
         "min": [min.x, min.y], "max": [max.x, max.y],
         "tiles": [s.layout.nx, s.layout.ny], "tile": tile,
         "wind": [wind.x, wind.y],
+        "model": if model.disturbance { "disturbance" } else { "direct" },
         "node_spacing": s.config.layout.node_spacing,
         "walks_per_node": s.config.samples_per_replicate * u64::from(s.config.replicates),
         "report": &s.report,

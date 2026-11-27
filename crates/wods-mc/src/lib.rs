@@ -4,8 +4,9 @@
 //! ```text
 //!   -Δu = f        in Ω
 //!     u = g        on Γ_D   (absorbing)
-//!  ∂u/∂n = 0       on Γ_N   (reflecting, zero flux)
+//!  ∂u/∂n = h       on Γ_N   (reflecting; h = 0 unless flux data is given)
 //! ```
+//! `n` is the outward normal of the domain (into the obstacle).
 //! Note the sign: `f` is a *positive source* (`-Δu = f`). `Γ_D` must be non-empty.
 //!
 //! # Estimator (Sawhney et al. 2023, Walk on Stars, zero Neumann data)
@@ -17,6 +18,11 @@
 //! With these pdfs and zero Neumann data the boundary term has weight exactly 1
 //! (interior: `α = 1`, pdf `1/2π`; on `Γ_N`: `α = 1/2`, pdf `1/π`).
 //! The walk stops once `d_D < ε` and returns `g` at the closest point of `Γ_D`.
+//!
+//! Wall flux (Green's identity, `n` outward): `α u(x) = ∮ P u + ∫_{Γ_N∩St} G_B h
+//! + ∫_St G_B f`. Each step samples one point `z` uniformly by length on the
+//! walls inside the star (all of which a valid star sees) and adds
+//! `(1/α) L G_B(x, z) h(z)`, where `L` is that wall length.
 //! With `Γ_N = ∅` this is exactly Walk on Spheres.
 //!
 //! Source term: one sample per step, `y = x + ρ w` with an independent direction
@@ -45,7 +51,9 @@ pub use estimate::{estimate_point, estimate_points, Estimate};
 pub use gradient::{estimate_gradient, estimate_gradient_row, GradientEstimate, GradientRow};
 pub use rng::{walk_rng, StreamKey};
 pub use transition::{estimate_transition, ExitContribution, ExitMap, TransitionRow, MAX_STENCIL};
-pub use walk::{first_passage, walk, walk_observed, Exit, Problem, ScalarField, StepInfo, WalkConfig, WalkSample};
+pub use walk::{
+    first_passage, walk, walk_observed, Exit, FluxField, Problem, ScalarField, StepInfo, WalkConfig, WalkData, WalkSample,
+};
 
 use wods_geom::Vec2;
 

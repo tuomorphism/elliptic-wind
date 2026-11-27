@@ -20,7 +20,7 @@
 use rand_xoshiro::Xoshiro256PlusPlus;
 use wods_geom::{Boundary, Vec2};
 
-use crate::{first_passage, walk_rng, McError, ScalarField, StreamKey, WalkConfig};
+use crate::{first_passage, walk_rng, McError, StreamKey, WalkConfig, WalkData};
 
 /// Most unknowns a single exit can touch (a cubic interpolation stencil).
 pub const MAX_STENCIL: usize = 4;
@@ -63,7 +63,7 @@ pub struct TransitionRow {
 #[allow(clippy::too_many_arguments)]
 pub fn estimate_transition<M: ExitMap + ?Sized>(
     boundary: &Boundary,
-    source: Option<ScalarField<'_>>,
+    data: WalkData<'_>,
     cfg: &WalkConfig,
     x: Vec2,
     samples_per_replicate: u64,
@@ -92,7 +92,7 @@ pub fn estimate_transition<M: ExitMap + ?Sized>(
             for k in 0..n {
                 let i = r * n + k;
                 let mut rng: Xoshiro256PlusPlus = walk_rng(key, i);
-                let e = first_passage(boundary, source, cfg, x, &mut rng, |_| {});
+                let e = first_passage(boundary, data, cfg, x, &mut rng, |_| {});
                 let c = map.map(e.segment, e.point);
                 let c0 = c.constant + e.source;
                 if !c0.is_finite() || c.nodes.iter().any(|&(_, w)| !w.is_finite()) {

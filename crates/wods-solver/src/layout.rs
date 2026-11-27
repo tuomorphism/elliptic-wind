@@ -160,6 +160,13 @@ impl Layout {
                 return Err(SolverError::InvalidLayout("obstacles must lie strictly inside the box"));
             }
         }
+        // Counter-clockwise obstacles put the domain on the right of every wall,
+        // so left normals point out of the domain (the flux convention).
+        let obstacles: Vec<Polygon> = obstacles
+            .iter()
+            .map(|o| if o.signed_area() > 0.0 { Ok(o.clone()) } else { Polygon::new(o.vertices().iter().rev().copied().collect()) })
+            .collect::<Result<_, _>>()?;
+        let obstacles = &obstacles[..];
         let tile = (max - min) / Vec2::new(cfg.nx as f64, cfg.ny as f64);
         let mut layout = Self {
             min,

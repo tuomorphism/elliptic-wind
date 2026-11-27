@@ -37,7 +37,7 @@ use std::{collections::HashMap, sync::Arc, time::Instant};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use wods_geom::{GeomError, Polygon, Vec2};
-use wods_mc::{estimate_gradient_row, estimate_transition, McError, ScalarField, StreamKey, WalkConfig};
+use wods_mc::{estimate_gradient_row, estimate_transition, FluxField, McError, ScalarField, StreamKey, WalkConfig, WalkData};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SolverError {
@@ -60,7 +60,7 @@ pub enum SolverError {
 }
 
 /// Physical problem: `-Δu = f` in the box minus obstacles, `u = g` on the box,
-/// `∂u/∂n = 0` on obstacle walls.
+/// `∂u/∂n = h` on obstacle walls (`h = 0` by default).
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
     pub min: Vec2,
@@ -68,9 +68,17 @@ pub struct Scene<'a> {
     pub obstacles: &'a [Polygon],
     pub dirichlet: ScalarField<'a>,
     pub source: Option<ScalarField<'a>>,
-    /// Identifies the functions `g` and `f`, which cannot be hashed. Change it
-    /// whenever either function changes, or cached operators become stale.
+    /// Wall flux `∂u/∂n` (outward normal of the domain); `None` = zero flux.
+    pub flux: Option<FluxField<'a>>,
+    /// Identifies the functions `g`, `f` and `h`, which cannot be hashed. Change
+    /// it whenever any of them changes, or cached operators become stale.
     pub data_version: u64,
+}
+
+impl Scene<'_> {
+    fn walk_data(&self) -> WalkData<'_> {
+        WalkData { source: self.source, flux: self.flux }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,7 +154,7 @@ fn settings_hash(scene: &Scene<'_>, c: &SolverConfig) -> u64 {
     h.f64(w.epsilon).f64(w.min_star_radius).u64(u64::from(w.max_steps)).f64(w.silhouette_tol);
     h.u64(c.samples_per_replicate).u64(u64::from(c.replicates)).u64(c.run_seed);
     h.f64(c.layout.node_spacing).f64(c.layout.wall_offset).u64(c.layout.nx as u64).u64(c.layout.ny as u64);
-    h.u64(scene.data_version).u64(u64::from(scene.source.is_some()));
+    h.u64(scene.data_version).u64(u64::from(scene.source.is_some())).u64(u64::from(scene.flux.is_some()));
     h.finish()
 }
 
@@ -208,7 +216,7 @@ impl<'a> TiledSolver<'a> {
                         let key = StreamKey { run_seed: config.run_seed, tile_id: sig, query_id: position_key(pos) };
                         estimate_transition(
                             &domain.boundary,
-                            scene.source,
+                            scene.walk_data(),
                             &config.walk,
                             pos,
                             config.samples_per_replicate,
@@ -367,7 +375,7 @@ impl<'a> TiledSolver<'a> {
                         let key = StreamKey { run_seed: self.config.run_seed, tile_id: sig ^ 0x6AD1, query_id: position_key(p) };
                         let row = estimate_gradient_row(
                             &domain.boundary,
-                            self.scene.source,
+                            self.scene.walk_data(),
                             &self.config.walk,
                             p,
                             samples,
@@ -426,7 +434,7 @@ impl<'a> TiledSolver<'a> {
     ) -> Result<PointEstimate, SolverError> {
         let r = self.solution.replicate_values.len();
         let key = StreamKey { run_seed: self.config.run_seed, tile_id: sig ^ 0xE7A1, query_id: position_key(p) };
-        let row = estimate_transition(&domain.boundary, self.scene.source, &self.config.walk, p, samples, 1, key, map, Some(local))?
+        let row = estimate_transition(&domain.boundary, self.scene.walk_data(), &self.config.walk, p, samples, 1, key, map, Some(local))?
             .pop()
             .expect("one replicate requested");
         if row.truncated > 0 {

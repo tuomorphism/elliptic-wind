@@ -47,12 +47,29 @@ impl WalkConfig {
 
 pub type ScalarField<'a> = &'a (dyn Fn(Vec2) -> f64 + Sync);
 
-/// Boundary geometry plus data: `g` on `Γ_D`, optional source `f` (`-Δu = f`).
+/// Wall flux `h(z, n) = ∂u/∂n` at wall point `z`, given the outward normal `n`
+/// of the flow domain there (pointing into the obstacle).
+pub type FluxField<'a> = &'a (dyn Fn(Vec2, Vec2) -> f64 + Sync);
+
+/// Interior data of a walk: source `f` (`-Δu = f`) and wall flux `h`.
+#[derive(Clone, Copy, Default)]
+pub struct WalkData<'a> {
+    pub source: Option<ScalarField<'a>>,
+    pub flux: Option<FluxField<'a>>,
+}
+
+/// Boundary geometry plus data: `g` on `Γ_D`, optional source `f` (`-Δu = f`)
+/// and optional wall flux `h = ∂u/∂n` on `Γ_N` (zero if absent).
+///
+/// Flux orientation: `n` is the left normal of each reflecting segment, which
+/// must therefore point out of the flow domain (domain on the right of every
+/// wall, i.e. counter-clockwise obstacle polygons).
 #[derive(Clone, Copy)]
 pub struct Problem<'a> {
     boundary: &'a Boundary,
     dirichlet: ScalarField<'a>,
     source: Option<ScalarField<'a>>,
+    flux: Option<FluxField<'a>>,
 }
 
 impl<'a> Problem<'a> {
@@ -60,12 +77,21 @@ impl<'a> Problem<'a> {
         if !boundary.has_dirichlet() {
             return Err(McError::NoDirichlet);
         }
-        Ok(Self { boundary, dirichlet, source: None })
+        Ok(Self { boundary, dirichlet, source: None, flux: None })
     }
 
     pub fn with_source(mut self, source: ScalarField<'a>) -> Self {
         self.source = Some(source);
         self
+    }
+
+    pub fn with_flux(mut self, flux: FluxField<'a>) -> Self {
+        self.flux = Some(flux);
+        self
+    }
+
+    pub fn data(&self) -> WalkData<'a> {
+        WalkData { source: self.source, flux: self.flux }
     }
 
     pub fn boundary(&self) -> &'a Boundary {
@@ -78,6 +104,10 @@ impl<'a> Problem<'a> {
 
     pub fn source(&self) -> Option<ScalarField<'a>> {
         self.source
+    }
+
+    pub fn flux(&self) -> Option<FluxField<'a>> {
+        self.flux
     }
 }
 
@@ -122,7 +152,8 @@ pub struct Exit {
     pub segment: usize,
     /// Final walker position (within `ε` of `point` unless truncated).
     pub position: Vec2,
-    /// Accumulated source contribution `Σ (r²/4) f(y)`.
+    /// Accumulated interior contributions: source `Σ (r²/4) f(y)` and wall
+    /// flux `Σ (1/α) L G_B h`.
     pub source: f64,
     pub steps: u32,
     /// `false` if the walk hit `max_steps`.
@@ -138,7 +169,7 @@ pub struct Exit {
 /// Precondition (unchecked): `x0` lies in the domain, not inside an obstacle.
 pub fn first_passage<R: Rng + ?Sized>(
     boundary: &Boundary,
-    source: Option<ScalarField<'_>>,
+    data: WalkData<'_>,
     cfg: &WalkConfig,
     x0: Vec2,
     rng: &mut R,
@@ -171,11 +202,24 @@ pub fn first_passage<R: Rng + ?Sized>(
         // counts however close (see `Boundary::ray_neumann`).
         let (normal, skip) = (wall.map(|w| w.0), wall.map(|w| w.1));
 
-        if let Some(f) = source {
+        if let Some(f) = data.source {
             let w = sample_direction(rng, normal);
             let rho = r * (rng.random::<f64>() * rng.random::<f64>()).sqrt();
             if b.ray_neumann(x, w, rho, skip).is_none() {
                 source_acc += 0.25 * r * r * f(x + rho * w);
+            }
+        }
+
+        // Wall flux: one length-uniform point z on the walls inside the star,
+        // weight (1/α) L G_B(x, z) h(z) with α = 1/2 on a wall, 1 inside.
+        if let Some(h) = data.flux
+            && let Some(z) = b.sample_neumann_in_disc(x, r, rng.random::<f64>())
+        {
+            let d = (z.point - x).length();
+            if d > 0.0 {
+                let green = (r / d).ln() / std::f64::consts::TAU;
+                let inv_alpha = if wall.is_some() { 2.0 } else { 1.0 };
+                source_acc += inv_alpha * z.total_length * green * h(z.point, z.normal);
             }
         }
 
@@ -211,7 +255,7 @@ pub fn walk_observed<R: Rng + ?Sized>(
     on_step: impl FnMut(StepInfo),
     mut on_exit: impl FnMut(Vec2),
 ) -> WalkSample {
-    let e = first_passage(problem.boundary, problem.source, cfg, x0, rng, on_step);
+    let e = first_passage(problem.boundary, problem.data(), cfg, x0, rng, on_step);
     on_exit(e.position);
     WalkSample { value: e.source + (problem.dirichlet)(e.point), steps: e.steps, terminated: e.terminated }
 }

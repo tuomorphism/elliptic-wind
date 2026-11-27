@@ -79,6 +79,9 @@ enum Cmd {
         /// Antithetic pairs per velocity point for `--out`.
         #[arg(long, default_value_t = 128)]
         pairs: u64,
+        /// Solve the full potential φ instead of the disturbance ψ = φ − U·x.
+        #[arg(long)]
+        direct: bool,
     },
     /// Export a tiled WoDS solve: layout, interface nodes, local walks, tiled field.
     VizTiled {
@@ -355,8 +358,8 @@ fn main() -> Result<()> {
                 eprintln!("wrote {}", out.display());
             }
         }
-        Cmd::Urban { path, tile, spacing, margin, samples, heading, seed, out, grid, pairs } => {
-            urban::run(&path, tile, spacing, margin, samples, heading, seed, out.as_deref().map(|o| (o, grid, pairs)))?;
+        Cmd::Urban { path, tile, spacing, margin, samples, heading, seed, out, grid, pairs, direct } => {
+            urban::run(&path, tile, spacing, margin, samples, heading, seed, !direct, out.as_deref().map(|o| (o, grid, pairs)))?;
         }
         Cmd::VizTiled { out, grid, samples, seed } => {
             let scenes = tiled::export(grid, samples, seed)?;

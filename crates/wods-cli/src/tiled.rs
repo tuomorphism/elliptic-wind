@@ -7,7 +7,7 @@ use anyhow::Result;
 use rayon::prelude::*;
 use serde::Serialize;
 use wods_geom::{Polygon, Vec2};
-use wods_mc::{first_passage, walk_rng, ScalarField, StreamKey, WalkConfig};
+use wods_mc::{first_passage, walk_rng, ScalarField, StreamKey, WalkConfig, WalkData};
 use wods_solver::{EdgeKind, LayoutConfig, NodeOwner, Scene, SolverConfig, TiledSolver};
 
 #[derive(Serialize)]
@@ -69,7 +69,7 @@ struct Def<'a> {
 
 fn run(def: Def<'_>, grid: usize, field_samples: u64, seed: u64) -> Result<TiledScene> {
     let scale = (def.max - def.min).length();
-    let scene = Scene { min: def.min, max: def.max, obstacles: &def.obstacles, dirichlet: def.dirichlet, source: def.source, data_version: 0 };
+    let scene = Scene { min: def.min, max: def.max, obstacles: &def.obstacles, dirichlet: def.dirichlet, source: def.source, flux: None, data_version: 0 };
     let cfg = SolverConfig {
         layout: LayoutConfig { nx: def.tiles, ny: def.tiles, node_spacing: def.spacing, wall_offset: 1e-6 * scale },
         walk: WalkConfig::for_scale(scale),
@@ -102,7 +102,7 @@ fn run(def: Def<'_>, grid: usize, field_samples: u64, seed: u64) -> Result<Tiled
             let walks = (0..6)
                 .map(|k| {
                     let mut pts = Vec::new();
-                    let e = first_passage(&domain.boundary, None, &cfg.walk, n.pos, &mut walk_rng(key, k), |s| {
+                    let e = first_passage(&domain.boundary, WalkData::default(), &cfg.walk, n.pos, &mut walk_rng(key, k), |s| {
                         pts.push([s.x.x as f32, s.x.y as f32])
                     });
                     pts.push([e.point.x as f32, e.point.y as f32]);

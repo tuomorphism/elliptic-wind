@@ -32,7 +32,7 @@ use rand_xoshiro::Xoshiro256PlusPlus;
 use serde::{Deserialize, Serialize};
 use wods_geom::{Boundary, Vec2};
 
-use crate::{first_passage, walk_rng, ExitMap, McError, ScalarField, StreamKey, WalkConfig};
+use crate::{first_passage, walk_rng, ExitMap, McError, ScalarField, StreamKey, WalkConfig, WalkData};
 
 /// Raw gradient-sampling result, linear in the local unknowns.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,7 +82,7 @@ fn eval<M: ExitMap + ?Sized>(map: &M, e: &crate::Exit, values: Option<&[f64]>, a
 #[allow(clippy::too_many_arguments)]
 pub fn estimate_gradient_row<M: ExitMap + ?Sized>(
     boundary: &Boundary,
-    source: Option<ScalarField<'_>>,
+    data: WalkData<'_>,
     cfg: &WalkConfig,
     x: Vec2,
     samples: u64,
@@ -116,8 +116,8 @@ pub fn estimate_gradient_row<M: ExitMap + ?Sized>(
     for i in 0..samples {
         let mut rng: Xoshiro256PlusPlus = walk_rng(key, i);
         let nu = Vec2::from_angle(std::f64::consts::TAU * rng.random::<f64>());
-        let ep = first_passage(boundary, source, cfg, x + radius * nu, &mut rng, |_| {});
-        let em = first_passage(boundary, source, cfg, x - radius * nu, &mut rng, |_| {});
+        let ep = first_passage(boundary, data, cfg, x + radius * nu, &mut rng, |_| {});
+        let em = first_passage(boundary, data, cfg, x - radius * nu, &mut rng, |_| {});
         truncated += u64::from(!ep.terminated) + u64::from(!em.terminated);
 
         // d(sample)/du_l = (w_l(+) − w_l(−)) ν / R; constants likewise.
@@ -125,7 +125,7 @@ pub fn estimate_gradient_row<M: ExitMap + ?Sized>(
         let (cp, yp) = eval(map, &ep, values, &mut scratch, 1.0);
         let (cm, ym) = eval(map, &em, values, &mut scratch, -1.0);
         let mut src = Vec2::ZERO;
-        if let Some(f) = source {
+        if let Some(f) = data.source {
             let e = Vec2::from_angle(std::f64::consts::TAU * rng.random::<f64>());
             let r = radius * rng.random::<f64>();
             let w = radius * (1.0 - (r * inv_r).powi(2));
@@ -184,7 +184,7 @@ pub fn estimate_gradient(
     key: StreamKey,
 ) -> Result<GradientEstimate, McError> {
     let map = DirichletMap(problem.dirichlet());
-    let row = estimate_gradient_row(problem.boundary(), problem.source(), cfg, x, samples, min_ball_radius, key, &map, Some(&[]))?;
+    let row = estimate_gradient_row(problem.boundary(), problem.data(), cfg, x, samples, min_ball_radius, key, &map, Some(&[]))?;
     if row.truncated > 0 {
         return Err(McError::InvalidConfig("walks hit max_steps while estimating a gradient"));
     }

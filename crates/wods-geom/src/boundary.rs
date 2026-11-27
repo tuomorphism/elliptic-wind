@@ -163,6 +163,68 @@ impl Boundary {
     }
 }
 
+/// Parameter interval `[s0, s1] ⊂ [0, 1]` of `seg` inside the closed disc
+/// `B(x, r)`, if non-empty.
+#[inline]
+fn clip_to_disc(seg: &Segment, x: Vec2, r: f64) -> Option<(f64, f64)> {
+    let d = seg.direction();
+    let f = seg.a - x;
+    let a = d.length_squared();
+    let b = f.dot(d);
+    let c = f.length_squared() - r * r;
+    let disc = b * b - a * c;
+    if disc <= 0.0 {
+        return None;
+    }
+    let sq = disc.sqrt();
+    let (s0, s1) = (((-b - sq) / a).max(0.0), ((-b + sq) / a).min(1.0));
+    (s1 > s0).then_some((s0, s1))
+}
+
+impl Boundary {
+    /// Total length of reflecting boundary inside the disc `B(x, r)`.
+    pub fn neumann_length_in_disc(&self, x: Vec2, r: f64) -> f64 {
+        self.neumann.iter().filter_map(|s| clip_to_disc(s, x, r).map(|(a, b)| (b - a) * s.length())).sum()
+    }
+
+    /// Sample a point uniformly by arc length on the reflecting boundary inside
+    /// `B(x, r)`, driven by `u ∈ [0, 1)`. Returns the point, the segment's left
+    /// normal and the total length `L` (the sample's inverse density).
+    /// Two passes over the segments, no allocation.
+    pub fn sample_neumann_in_disc(&self, x: Vec2, r: f64, u: f64) -> Option<NeumannSample> {
+        let total = self.neumann_length_in_disc(x, r);
+        if total <= 0.0 {
+            return None;
+        }
+        let mut target = u * total;
+        let mut last = None;
+        for s in &self.neumann {
+            if let Some((a, b)) = clip_to_disc(s, x, r) {
+                let len = (b - a) * s.length();
+                last = Some((s, a, b));
+                if target < len {
+                    let t = a + (b - a) * (target / len);
+                    return Some(NeumannSample { point: s.a + t * s.direction(), normal: s.left_normal(), total_length: total });
+                }
+                target -= len;
+            }
+        }
+        // Round-off pushed `target` past the end: use the last piece's end.
+        last.map(|(s, _, b)| NeumannSample { point: s.a + b * s.direction(), normal: s.left_normal(), total_length: total })
+    }
+}
+
+/// A point on the reflecting boundary drawn by [`Boundary::sample_neumann_in_disc`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NeumannSample {
+    pub point: Vec2,
+    /// Left normal of its segment. For counter-clockwise obstacle polygons
+    /// (domain on the right of every wall) this is the outward normal of the
+    /// flow domain, pointing into the obstacle.
+    pub normal: Vec2,
+    pub total_length: f64,
+}
+
 fn closest(segs: &[Segment], x: Vec2) -> Option<ClosestPoint> {
     let mut best: Option<(f64, Vec2, usize)> = None;
     for (i, s) in segs.iter().enumerate() {
@@ -293,6 +355,25 @@ mod tests {
         let b = unit_square_obstacle();
         let d = Vec2::new(-1.0, -1.0).normalize();
         assert!(b.ray_neumann(Vec2::new(2.0, 2.0), d, 10.0, None).is_some());
+    }
+
+    #[test]
+    fn disc_clipping_and_sampling() {
+        let b = unit_square_obstacle();
+        // Disc of radius 0.5 around (1, 0.5) holds the whole right wall (length 1)
+        // and only touches the two corners of the others.
+        let len = b.neumann_length_in_disc(Vec2::new(1.0, 0.5), 0.5);
+        assert!((len - 1.0).abs() < 1e-12, "{len}");
+        // Disc around the corner (1, 1) of radius 0.3 covers 0.3 of two walls.
+        assert!((b.neumann_length_in_disc(Vec2::ONE, 0.3) - 0.6).abs() < 1e-12);
+        assert!(b.sample_neumann_in_disc(Vec2::splat(5.0), 1.0, 0.5).is_none());
+        // Uniform by length: u sweeps the 0.6 total.
+        for (u, want) in [(0.0, Vec2::new(1.0, 0.7)), (0.25, Vec2::new(1.0, 0.85))] {
+            let s = b.sample_neumann_in_disc(Vec2::ONE, 0.3, u).unwrap();
+            assert!((s.point - want).length() < 1e-12, "{u}: {:?}", s.point);
+            assert_eq!(s.normal, -Vec2::X); // CCW square: left normal of the right wall points inward
+            assert!((s.total_length - 0.6).abs() < 1e-12);
+        }
     }
 
     #[test]

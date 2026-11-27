@@ -21,7 +21,7 @@ pub mod io;
 mod polyline;
 mod segment;
 
-pub use boundary::{Boundary, ClosestPoint, RayHit};
+pub use boundary::{Boundary, ClosestPoint, NeumannSample, RayHit};
 pub use error::GeomError;
 pub use polyline::{Polygon, Polyline};
 pub use segment::{cross, Segment};
