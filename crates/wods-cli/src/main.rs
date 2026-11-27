@@ -70,6 +70,15 @@ enum Cmd {
         heading: f64,
         #[arg(long, default_value_t = 1)]
         seed: u64,
+        /// Write a JSON bundle (footprints, layout, velocity grid) here.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Velocity grid spacing for `--out` (m).
+        #[arg(long, default_value_t = 10.0)]
+        grid: f64,
+        /// Antithetic pairs per velocity point for `--out`.
+        #[arg(long, default_value_t = 128)]
+        pairs: u64,
     },
     /// Export a tiled WoDS solve: layout, interface nodes, local walks, tiled field.
     VizTiled {
@@ -346,8 +355,8 @@ fn main() -> Result<()> {
                 eprintln!("wrote {}", out.display());
             }
         }
-        Cmd::Urban { path, tile, spacing, margin, samples, heading, seed } => {
-            urban::run(&path, tile, spacing, margin, samples, heading, seed)?;
+        Cmd::Urban { path, tile, spacing, margin, samples, heading, seed, out, grid, pairs } => {
+            urban::run(&path, tile, spacing, margin, samples, heading, seed, out.as_deref().map(|o| (o, grid, pairs)))?;
         }
         Cmd::VizTiled { out, grid, samples, seed } => {
             let scenes = tiled::export(grid, samples, seed)?;
