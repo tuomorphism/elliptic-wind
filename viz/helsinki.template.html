@@ -1,0 +1,530 @@
+<title>Helsinki Wind Field</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: one large pannable map with its controls on top, a stats strip, then the noise study. Shares the explorer's tokens. */
+:root {
+  --page: #f6f7f8; --surface: #fcfcfb; --ink: #0f1720; --ink-2: #4a5360; --muted: #7f8792;
+  --grid: #e1e3e6; --axis: #c0c5cc; --border: rgba(15, 23, 32, 0.10);
+  --accent: #2a78d6; --accent-soft: rgba(42, 120, 214, 0.12);
+  --building: #d7dade; --building-edge: #6b7480; --raw-edge: #d03b3b;
+  --arrow: #0f1720; --street: #fcfcfb; --node: #eb6834; --warn: #8a5a00;
+  --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #0e1114; --surface: #171a1e; --ink: #eef0f2; --ink-2: #b9c0c8; --muted: #8a929c;
+    --grid: #262b31; --axis: #3a4048; --border: rgba(255,255,255,0.10);
+    --accent: #3987e5; --accent-soft: rgba(57,135,229,0.18);
+    --building: #2d333a; --building-edge: #8a929c; --raw-edge: #e66767;
+    --arrow: #eef0f2; --street: #171a1e; --node: #f08a52; --warn: #e0a83a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --page: #0e1114; --surface: #171a1e; --ink: #eef0f2; --ink-2: #b9c0c8; --muted: #8a929c;
+  --grid: #262b31; --axis: #3a4048; --border: rgba(255,255,255,0.10);
+  --accent: #3987e5; --accent-soft: rgba(57,135,229,0.18);
+  --building: #2d333a; --building-edge: #8a929c; --raw-edge: #e66767;
+  --arrow: #eef0f2; --street: #171a1e; --node: #f08a52; --warn: #e0a83a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--page); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 48px;
+}
+.wrap { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+header { display: flex; flex-direction: column; gap: 6px; }
+.eyebrow { font-family: var(--f-mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+h1 { font-family: var(--f-display); font-weight: 600; font-size: clamp(26px, 4vw, 34px); line-height: 1.15; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--f-display); font-weight: 600; font-size: 18px; margin: 0; text-wrap: balance; }
+.lede { color: var(--ink-2); max-width: 70ch; margin: 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button, .chip { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 4px 10px; font-size: 13px; }
+.seg button[aria-pressed="true"], .chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); font-weight: 500; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.stat { background: var(--surface); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .k { font-size: 12px; color: var(--muted); }
+.stat .v { font-family: var(--f-mono); font-size: 18px; font-variant-numeric: tabular-nums; }
+.stat .s { font-size: 12px; color: var(--ink-2); }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.panel p { margin: 0; color: var(--ink-2); font-size: 13.5px; max-width: 72ch; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.controls .label { font-size: 12px; color: var(--muted); margin-right: 4px; }
+.group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.map { position: relative; width: 100%; aspect-ratio: 9 / 8; max-width: 100%; border-radius: 6px; overflow: hidden; touch-action: none; background: var(--street); }
+.map canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+.map canvas.drag { cursor: grabbing; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-family: var(--f-mono); font-size: 12px; line-height: 1.45; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,0.14); font-variant-numeric: tabular-nums; z-index: 2; }
+.tip .m { color: var(--muted); }
+.overlay-ctl { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.overlay-ctl button { width: 32px; height: 32px; border: 1px solid var(--border); background: var(--surface); border-radius: 6px; font-size: 16px; line-height: 1; }
+.compass { position: absolute; left: 12px; top: 12px; font-family: var(--f-mono); font-size: 11px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; pointer-events: none; }
+.legend { display: flex; align-items: center; gap: 8px; font-family: var(--f-mono); font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.legend canvas { flex: 1; height: 10px; min-width: 0; border-radius: 2px; }
+.key { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--ink-2); }
+.key span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 14px; display: inline-block; border-radius: 3px; }
+table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--grid); }
+td { font-family: var(--f-mono); }
+th { color: var(--muted); font-weight: 500; }
+th:first-child, td:first-child { text-align: left; }
+.tablewrap { overflow-x: auto; }
+.note { border-left: 3px solid var(--warn); padding: 10px 14px; background: var(--surface); border-radius: 0 8px 8px 0; font-size: 13.5px; color: var(--ink-2); }
+.note strong { color: var(--ink); font-weight: 600; }
+footer { font-size: 12.5px; color: var(--muted); }
+.steps { display: flex; flex-wrap: wrap; gap: 4px; }
+.steps button { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 4px 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.steps button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); font-weight: 500; }
+.walk-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; align-items: start; }
+@media (max-width: 760px) { .walk-grid { grid-template-columns: 1fr; } }
+.pmap { position: relative; width: 100%; aspect-ratio: 4 / 3; max-width: 100%; border-radius: 6px; overflow: hidden; background: var(--street); }
+.pmap canvas { width: 100%; height: 100%; display: block; }
+.step-text { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.step-text h3 { font-family: var(--f-display); font-size: 17px; margin: 0; text-wrap: balance; }
+.step-text p { margin: 0; color: var(--ink-2); font-size: 14px; }
+.step-nav { display: flex; gap: 8px; }
+.step-nav button { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 6px 12px; font-size: 13px; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.rep svg { width: 100%; height: auto; display: block; }
+.rep text { font-family: var(--f-mono); font-size: 11px; fill: var(--muted); }
+code { font-family: var(--f-mono); font-size: 0.92em; }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">wods urban · Helsinki building register · ETRS-GK25</div>
+    <h1>Potential-flow wind around three Helsinki buildings</h1>
+    <p class="lede">A uniform 1 m/s wind from the west around <span id="h-obs"></span> buildings cut from the Helsinki register district, solved by tiled Walk on Stars with zero-flux walls on a 1 m street grid. The full 217-building district fitted poorly next to its many short, cornered façades; this small scene is where the method can be checked in detail. The solver works on the disturbance ψ = φ − U·x, the part of the flow the buildings cause, so velocity is the free stream plus ∇ψ. Every street cell is an independent estimate with its own error bar.</p>
+  </header>
+
+  <div class="stats" id="stats"></div>
+
+  <section class="panel">
+    <div class="controls">
+      <div class="group"><span class="label">Colour</span><div class="seg" role="group" aria-label="Map colour" id="layers"></div></div>
+      <div class="group"><span class="label">Show</span>
+        <button class="chip" id="t-lines" aria-pressed="true">Streamlines</button>
+        <button class="chip" id="t-arrows" aria-pressed="false">Velocity arrows</button>
+        <button class="chip" id="t-raw" aria-pressed="false">Raw footprints</button>
+        <button class="chip" id="t-tiles" aria-pressed="false">Tiles and nodes</button>
+      </div>
+    </div>
+    <div class="map" id="map">
+      <canvas id="cv" aria-label="Map of the district with the wind field"></canvas>
+      <div class="compass" id="compass"></div>
+      <div class="overlay-ctl">
+        <button id="zin" aria-label="Zoom in">+</button>
+        <button id="zout" aria-label="Zoom out">−</button>
+        <button id="zreset" aria-label="Reset view">⤢</button>
+      </div>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+    <div class="legend"><span id="lg-lo"></span><canvas id="lg"></canvas><span id="lg-hi"></span></div>
+    <div class="key" id="key"></div>
+    <p id="layer-note"></p>
+  </section>
+
+  <section class="panel" id="walkthrough">
+    <h2>How the solve works</h2>
+    <div class="steps" role="group" aria-label="Solve step" id="steps"></div>
+    <div class="walk-grid">
+      <div class="pmap"><canvas id="pcv" aria-label="Illustration of the current solve step"></canvas></div>
+      <div class="step-text">
+        <h3 id="step-title"></h3>
+        <p id="step-body"></p>
+        <div class="seg" role="group" aria-label="Example node" id="step-opts"></div>
+        <dl class="facts" id="step-facts"></dl>
+        <div class="rep" id="step-extra"></div>
+        <div class="step-nav"><button id="step-prev">← Previous</button><button id="step-next">Next →</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Flow checks</h2>
+    <p>For potential flow the velocity has no divergence and no vorticity, and next to a wall it runs along the wall. On a Monte Carlo grid the first two measure noise, and the third measures whether the walls are felt at all: the free stream, ignoring the buildings, crosses the nearest wall at a typical angle, while the solved flow should hug it.</p>
+    <div class="tablewrap"><table id="checks"></table></div>
+    <h3 style="font-family:var(--f-display);font-size:15px;margin:4px 0 0">Flow along the walls, by distance</h3>
+    <div class="tablewrap"><table id="bins"></table></div>
+    <p class="note" id="checks-note"></p>
+  </section>
+
+  <section class="panel">
+    <h2>District against the three-building block</h2>
+    <p>The same solver on the full district (13 × 10 tiles of 100 m) and on this block (9 × 8 tiles of 20 m, interface nodes every 1 m). Smaller tiles mean shorter walks and a far smaller spread of walk values, so the same number of walks gives much less noise; the 1 m grid also resolves the street between the buildings. σ is compared on street cells at least 5 m from a wall and in the 2–5 m band next to walls.</p>
+    <div class="tablewrap"><table id="cmp"></table></div>
+  </section>
+
+  <footer id="foot"></footer>
+</div>
+
+<script>
+/*__DATA__*/
+</script>
+<script>
+(() => {
+  const D = HELSINKI;
+  const SL = D.streamlines;
+  const MODELS = [{ id: "disturbance", label: "Disturbance ψ" }].filter(m => D.models[m.id]);
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const BLUE = ["#cde2fb","#9ec5f4","#6da7ec","#3987e5","#2a78d6","#1c5cab","#104281","#0d366b"].map(h => [1,3,5].map(i => parseInt(h.slice(i, i + 2), 16)));
+  const AMBER = ["#fdf0d5","#f9d996","#f3bb4f","#e09a1c","#b87508","#8a5600","#5e3a00"].map(h => [1,3,5].map(i => parseInt(h.slice(i, i + 2), 16)));
+  const ramp = (stops, t) => { t = Math.min(1, Math.max(0, t)) * (stops.length - 1); const i = Math.min(stops.length - 2, Math.floor(t)), f = t - i; return stops[i].map((v, k) => v + (stops[i + 1][k] - v) * f); };
+
+  const q = (arr, p) => { const a = arr.slice().sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(p * a.length))]; };
+  for (const m of MODELS) {
+    const M = D.models[m.id];
+    M.F = M.field.map(c => c && { ux: c[0], uy: c[1], se: c[2], sei: c[3], phi: c[4], R: c[5], sp: Math.hypot(c[0], c[1]) });
+    const live = M.F.filter(Boolean);
+    M.live = live;
+    M.S = {
+      speedMed: q(live.map(c => c.sp), 0.5), speedP99: q(live.map(c => c.sp), 0.99),
+      seMed: q(live.map(c => c.se), 0.5), seP90: q(live.map(c => c.se), 0.9), seP95: q(live.map(c => c.se), 0.95),
+      seiMed: q(live.map(c => c.sei), 0.5),
+      snr3: live.filter(c => c.sp / c.se >= 3).length / live.length,
+    };
+  }
+  // One colour scale for σ across both models, so the maps compare directly.
+  const seScale = Math.max(...MODELS.map(m => D.models[m.id].S.seP95));
+  let F, S, live, M;
+  const useModel = id => { M = D.models[id]; F = M.F; S = M.S; live = M.live; };
+  useModel(MODELS[0].id);
+
+  // ---- stats
+  document.getElementById("h-obs").textContent = D.merge.obstacles;
+  document.getElementById("foot").innerHTML = `Footprints: Helsinki building register export (${D.projection || "EPSG:3879"}), local origin E ${D.origin[0].toFixed(1)}, N ${D.origin[1].toFixed(1)}. Window x ${D.window[0]}–${D.window[2]} m, y ${D.window[1]}–${D.window[3]} m in local coordinates, buildings entirely inside it kept. Generated by <code>wods urban --window --out</code> on ${D.tiles[0]} × ${D.tiles[1]} tiles of ${D.tile} m. Velocity is estimated at cells at least 1 m from a wall; nearer cells and building interiors are blank.`;
+  function renderStats() {
+    const rep = M.report;
+    const cells = [
+      ["Footprints → walls", `${D.merge.input} → ${D.merge.obstacles}`, "shared walls and gaps under 0.5 m merged"],
+      ["Interface nodes", M.nodes.length.toLocaleString(), `${rep.domains} local domains, every ${D.node_spacing} m`],
+      ["Interface solve", `${rep.walk_seconds.toFixed(1)} s`, `${M.walks_per_node} walks per node, LU ${rep.solve_seconds.toFixed(2)} s`],
+      ["Street cells", live.length.toLocaleString(), `${D.grid} m grid, ${D.pairs} pairs each`],
+      ["Median speed", `${S.speedMed.toFixed(2)} m/s`, "free stream 1.00 m/s"],
+      ["Median velocity σ", `${S.seMed.toFixed(3)} m/s`, `${(100 * S.snr3).toFixed(0)}% of cells with speed ÷ σ ≥ 3`],
+    ];
+    document.getElementById("stats").innerHTML = cells.map(([k, v, s]) => `<div class="stat"><span class="k">${k}</span><span class="v">${v}</span><span class="s">${s}</span></div>`).join("");
+  }
+  (function () {
+    const C = D.comparison;
+    if (!C) return;
+    const rows = [
+      ["Velocity σ, cells ≥ 5 m from walls (median)", c => c.se_far.toFixed(3) + " m/s"],
+      ["Velocity σ, cells 2–5 m from walls (median)", c => c.se_band.toFixed(2) + " m/s"],
+      ["Wall-normal fraction 2–5 m from walls", c => `${c.wall_normal.toFixed(2)} (free stream ${c.free.toFixed(2)})`],
+      ["|divergence| ÷ (speed / cell), median", c => c.div.toFixed(3)],
+      ["Upwind streamlines stopped by a wall", c => `${c.blocked} of ${c.upwind}`],
+      ["Street grid", c => `${c.grid} m, ${c.cells.toLocaleString()} cells`],
+    ];
+    document.getElementById("cmp").innerHTML = `<tr><th></th>${C.map(c => `<th>${c.label}</th>`).join("")}</tr>` +
+      rows.map(([k, f]) => `<tr><td>${k}</td>${C.map(c => `<td>${f(c)}</td>`).join("")}</tr>`).join("");
+  })();
+
+  // ---- flow checks
+  (function () {
+    const C = SL && SL.checks;
+    if (!C) return;
+    const s = C.upwind_stops, n = SL.upwind.length;
+    const rows = [
+      ["Wall-normal fraction |u·n| ÷ |u|, cells 2–5 m from a wall", C.wall_normal_solver_median.toFixed(3), `free stream ${C.wall_normal_free_median.toFixed(3)}; ${C.wall_cells.toLocaleString()} cells`],
+      ["|divergence| ÷ (median speed / cell), median", C.div_median.toFixed(3), `90th percentile ${C.div_p90.toFixed(3)}`],
+      ["|vorticity| ÷ (median speed / cell), median", C.vort_median.toFixed(3), "zero for potential flow"],
+      ["Streamline curvature, median", C.curvature_median.toFixed(4) + " rad/m", `step ${SL.step} m, RK4`],
+      ["Upwind lines leaving the box", `${s.left_domain} of ${n}`, `${s.blocked} stop at a wall, ${s.no_data} where no data, ${s.stagnation} stagnate`],
+      ["Velocity σ where the ball radius is under 5 m (next to walls)", q(live.filter(c => c.R < 5).map(c => c.se), 0.5).toFixed(2) + " m/s", `${live.filter(c => c.R < 5).length.toLocaleString()} cells`],
+      ["Velocity σ where the ball radius is 20 m or more", q(live.filter(c => c.R >= 20).map(c => c.se), 0.5).toFixed(3) + " m/s", `${live.filter(c => c.R >= 20).length.toLocaleString()} cells`],
+    ];
+    document.getElementById("checks").innerHTML = "<tr><th>Check</th><th>Value</th><th>Reference</th></tr>" + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("");
+    if (D.wall_bins) document.getElementById("bins").innerHTML = "<tr><th>Distance from the middle of a wall</th><th>Cells</th><th>|u·n| ÷ |u|</th><th>Free stream</th><th>Velocity σ</th></tr>" +
+      D.wall_bins.map(b => `<tr><td>${b.band}</td><td>${b.n.toLocaleString()}</td><td>${b.frac.toFixed(2)}</td><td>${b.free.toFixed(2)}</td><td>${b.se.toFixed(2)} m/s</td></tr>`).join("");
+    const WB = D.wall_bins || [];
+    const fr = WB.map(b => b.frac), falls = fr.every((v, i) => i === 0 || v >= fr[i - 1] - 1e-9);
+    const trend = !WB.length ? "" : falls
+      ? `Here it falls steadily towards the wall, from ${fr[fr.length - 1].toFixed(2)} at ${WB[WB.length - 1].band} to ${fr[0].toFixed(2)} at ${WB[0].band}`
+      : `Here it stays at ${Math.min(...fr).toFixed(2)}–${Math.max(...fr).toFixed(2)} between ${WB[0].band.split(/[–\s]/)[0]} and ${WB[WB.length - 1].band.split(/[–\s]/)[1]} m from the walls, without a clean trend closest to the walls, where the velocity noise (σ ${WB[0].se.toFixed(2)} m/s at ${WB[0].band}) is comparable to the normal component being measured`;
+    document.getElementById("checks-note").innerHTML = `<strong>How to read the wall check.</strong> Potential flow is exactly tangential only at the wall. A few metres out, in front of an upwind façade or around a corner, it legitimately has a normal component, so the fraction is not expected to be zero away from the wall. ${trend}. The free stream, ignoring the buildings, would cross these walls almost head-on (${WB.length ? WB[0].free.toFixed(2) : "–"}). Cells whose nearest wall point is a corner are left out of the distance table.`;
+  })();
+
+  // ---- layers
+  const LAYERS = [
+    { id: "speed", label: "Speed", unit: "m/s", get: c => c.sp, lo: 0, hi: () => 2, ramp: BLUE,
+      note: "Speed |u| of the estimated velocity. Hover a cell for its value, direction and error bar, or a building for its register entry." },
+    { id: "se", label: "Velocity σ", unit: "m/s", get: c => c.se, lo: 0, hi: () => seScale, ramp: AMBER,
+      note: "Total standard error of the velocity. It grows next to walls, where the estimator's ball is small." },
+    { id: "sei", label: "Interface σ", unit: "m/s", get: c => c.sei, lo: 0, hi: () => seScale, ramp: AMBER,
+      note: "Share of the velocity σ that comes from the solved interface values, on the same scale as total σ. It is small almost everywhere." },
+    { id: "snr", label: "Speed ÷ σ", unit: "", get: c => c.sp / c.se, lo: 0, hi: () => 10, ramp: BLUE,
+      note: "Signal-to-noise ratio. Below about 3 an arrow's direction is unreliable." },
+  ];
+  const st = { layer: "speed", lines: true, arrows: false, raw: false, tiles: false, model: MODELS[0].id };
+  try { Object.assign(st, JSON.parse(localStorage.getItem("hel-wind") || "{}")); } catch (e) {}
+  const save = () => { try { localStorage.setItem("hel-wind", JSON.stringify(st)); } catch (e) {} };
+  if (!D.models[st.model]) st.model = MODELS[0].id;
+  useModel(st.model);
+  renderStats();
+  const lay = document.getElementById("layers");
+  LAYERS.forEach(l => { const b = document.createElement("button"); b.id = "layer-" + l.id; b.textContent = l.label; b.dataset.v = l.id; b.onclick = () => { st.layer = l.id; save(); draw(); }; lay.appendChild(b); });
+  const tog = (id, key) => { const b = document.getElementById(id); b.onclick = () => { st[key] = !st[key]; save(); draw(); }; };
+  tog("t-lines", "lines"); tog("t-arrows", "arrows"); tog("t-raw", "raw"); tog("t-tiles", "tiles");
+
+  // ---- view (world metres -> screen px)
+  const map = document.getElementById("map"), cv = document.getElementById("cv"), tip = document.getElementById("tip");
+  map.style.aspectRatio = `${D.max[0] - D.min[0]} / ${D.max[1] - D.min[1]}`;
+  const W0 = D.max[0] - D.min[0], H0 = D.max[1] - D.min[1];
+  const view = { cx: D.min[0] + W0 / 2, cy: D.min[1] + H0 / 2, k: 1 };
+  let base = 1, w = 0, h = 0;
+  const X = x => w / 2 + (x - view.cx) * base * view.k;
+  const Y = y => h / 2 - (y - view.cy) * base * view.k;
+  const inv = (px, py) => [view.cx + (px - w / 2) / (base * view.k), view.cy - (py - h / 2) / (base * view.k)];
+
+  // pre-render the field to an offscreen image per layer/theme
+  let img = null, imgKey = "";
+  function fieldImage(L) {
+    const key = st.model + L.id + css("--street");
+    if (key === imgKey) return img;
+    const c = document.createElement("canvas"); c.width = D.gx; c.height = D.gy;
+    const ctx = c.getContext("2d"), id = ctx.createImageData(D.gx, D.gy), hi = L.hi();
+    for (let iy = 0; iy < D.gy; iy++) for (let ix = 0; ix < D.gx; ix++) {
+      const cell = F[iy * D.gx + ix]; if (!cell) continue;
+      const v = L.get(cell), col = ramp(L.ramp, (v - L.lo) / (hi - L.lo)), o = ((D.gy - 1 - iy) * D.gx + ix) * 4;
+      id.data[o] = col[0]; id.data[o + 1] = col[1]; id.data[o + 2] = col[2]; id.data[o + 3] = 255;
+    }
+    ctx.putImageData(id, 0, 0); img = c; imgKey = key; return c;
+  }
+  const poly = (ctx, ring) => { ctx.beginPath(); ring.forEach(([x, y], i) => i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))); ctx.closePath(); };
+
+  function draw() {
+    const L = LAYERS.find(l => l.id === st.layer);
+    document.querySelectorAll("#layers button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === st.layer));
+    for (const [id, key] of [["t-lines", "lines"], ["t-arrows", "arrows"], ["t-raw", "raw"], ["t-tiles", "tiles"]]) document.getElementById(id).setAttribute("aria-pressed", st[key]);
+    document.getElementById("layer-note").textContent = L.note;
+    const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    w = r.width; h = r.height; base = Math.min(w / W0, h / H0);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = css("--street"); ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(fieldImage(L), X(D.min[0]), Y(D.max[1]), X(D.max[0]) - X(D.min[0]), Y(D.min[1]) - Y(D.max[1]));
+    // tiles + nodes
+    if (st.tiles) {
+      ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+      for (let i = 0; i <= D.tiles[0]; i++) { const x = D.min[0] + i * D.tile; ctx.beginPath(); ctx.moveTo(X(x), Y(D.min[1])); ctx.lineTo(X(x), Y(D.max[1])); ctx.stroke(); }
+      for (let j = 0; j <= D.tiles[1]; j++) { const y = D.min[1] + j * D.tile; ctx.beginPath(); ctx.moveTo(X(D.min[0]), Y(y)); ctx.lineTo(X(D.max[0]), Y(y)); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+    // buildings
+    ctx.fillStyle = css("--building"); ctx.strokeStyle = css("--building-edge"); ctx.lineWidth = 1;
+    for (const o of D.obstacles) { poly(ctx, o); ctx.fill(); ctx.stroke(); }
+    if (st.raw) { ctx.strokeStyle = css("--raw-edge"); ctx.lineWidth = 1; for (const b of D.raw) { poly(ctx, b.ring); ctx.stroke(); } }
+    if (st.tiles) {
+      ctx.fillStyle = css("--node"); const rad = Math.max(1, Math.min(3, view.k));
+      for (const [x, y] of M.nodes) { ctx.beginPath(); ctx.arc(X(x), Y(y), rad, 0, 2 * Math.PI); ctx.fill(); }
+    }
+    // streamlines: upwind lines stronger, street lattice lines lighter
+    if (st.lines && SL) {
+      ctx.lineJoin = "round"; ctx.strokeStyle = css("--arrow");
+      const path = l => { ctx.beginPath(); l.points.forEach(([x, y], i) => i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))); ctx.stroke(); };
+      ctx.globalAlpha = 0.35; ctx.lineWidth = 0.8; SL.lattice.forEach(path);
+      ctx.globalAlpha = 0.85; ctx.lineWidth = 1.2; SL.upwind.forEach(path);
+      ctx.globalAlpha = 1;
+    }
+    // arrows: stride so glyphs stay ≥ ~16 px apart
+    if (st.arrows) {
+      const cellPx = D.grid * base * view.k, stride = Math.max(1, Math.ceil(16 / cellPx));
+      const len = Math.min(cellPx * stride * 0.85, 26), arrow = css("--arrow");
+      ctx.strokeStyle = arrow; ctx.fillStyle = arrow; ctx.lineWidth = 1.2;
+      for (let iy = Math.floor(stride / 2); iy < D.gy; iy += stride) for (let ix = Math.floor(stride / 2); ix < D.gx; ix += stride) {
+        const c = F[iy * D.gx + ix]; if (!c) continue;
+        const x = D.min[0] + (ix + 0.5) * D.grid, y = D.min[1] + (iy + 0.5) * D.grid, px = X(x), py = Y(y);
+        if (px < -20 || py < -20 || px > w + 20 || py > h + 20) continue;
+        const s = Math.min(c.sp, 2) / 2 * len, a = Math.atan2(-c.uy, c.ux);
+        ctx.globalAlpha = c.sp / c.se < 3 ? 0.35 : 0.9;
+        const ex = px + Math.cos(a) * s / 2, ey = py + Math.sin(a) * s / 2, sx = px - Math.cos(a) * s / 2, sy = py - Math.sin(a) * s / 2;
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+        const hl = Math.max(3, s * 0.32);
+        ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex - hl * Math.cos(a - 0.45), ey - hl * Math.sin(a - 0.45)); ctx.lineTo(ex - hl * Math.cos(a + 0.45), ey - hl * Math.sin(a + 0.45)); ctx.closePath(); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    // scale bar
+    const nice = [10, 20, 50, 100, 200, 500], target = 110 / (base * view.k), m = nice.find(n => n >= target) || 500, bw = m * base * view.k;
+    ctx.fillStyle = css("--surface"); ctx.globalAlpha = 0.85; ctx.fillRect(10, h - 34, bw + 20, 24); ctx.globalAlpha = 1;
+    ctx.strokeStyle = css("--ink"); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(20, h - 18); ctx.lineTo(20 + bw, h - 18); ctx.stroke();
+    ctx.fillStyle = css("--ink"); ctx.font = "11px " + css("--f-mono"); ctx.fillText(m + " m", 20, h - 22);
+    // legend
+    const lg = document.getElementById("lg"), lr = lg.getBoundingClientRect(); lg.width = Math.round(lr.width * dpr); lg.height = Math.round(lr.height * dpr);
+    const lc = lg.getContext("2d"); lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (let i = 0; i < lr.width; i++) { const col = ramp(L.ramp, i / (lr.width - 1)); lc.fillStyle = `rgb(${col.map(Math.round).join(",")})`; lc.fillRect(i, 0, 1.5, lr.height); }
+    document.getElementById("lg-lo").textContent = L.lo.toFixed(L.id === "snr" ? 0 : 2) + (L.unit ? " " + L.unit : "");
+    document.getElementById("lg-hi").textContent = L.hi().toFixed(L.id === "snr" ? 0 : 2) + (L.unit ? " " + L.unit : "") + (L.id === "speed" ? "+" : "");
+    document.getElementById("compass").innerHTML = `wind → east · 1.0 m/s<br>N ↑ · zoom ${view.k.toFixed(1)}×`;
+    const key = [`<span><i class="sw" style="background:var(--building);border:1px solid var(--building-edge)"></i>merged walls</span>`];
+    if (st.raw) key.push(`<span><i class="sw" style="border:2px solid var(--raw-edge)"></i>raw register footprints</span>`);
+    if (st.tiles) key.push(`<span><i class="sw" style="border-radius:50%;background:var(--node)"></i>interface node</span>`);
+    if (st.lines && SL) key.push(`<span><i class="sw" style="height:2px;background:var(--arrow)"></i>streamline from the upwind edge (lighter: through street seeds)</span>`);
+    if (st.arrows) key.push(`<span>arrow length ∝ speed; faded where speed ÷ σ &lt; 3</span>`);
+    document.getElementById("key").innerHTML = key.join("");
+  }
+
+  // ---- hit testing
+  const inside = (x, y, ring) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > y) !== (yj > y) && x < xi + (y - yi) * (xj - xi) / (yj - yi)) c = !c; } return c; };
+  function hover(px, py) {
+    const [x, y] = inv(px, py);
+    const b = D.raw.find(b => inside(x, y, b.ring));
+    if (b) {
+      const rows = [b.class || "building", b.usage, b.height != null ? `height ${b.height.toFixed(1)} m` : null, b.storeys != null ? `${b.storeys} storeys` : null, b.built ? `built ${b.built}` : null].filter(Boolean);
+      return `<span class="m">register footprint</span><br>${rows.join("<br>")}`;
+    }
+    const ix = Math.floor((x - D.min[0]) / D.grid), iy = Math.floor((y - D.min[1]) / D.grid);
+    if (ix < 0 || iy < 0 || ix >= D.gx || iy >= D.gy) return null;
+    const c = F[iy * D.gx + ix];
+    if (!c) return `<span class="m">(${x.toFixed(0)}, ${y.toFixed(0)}) m</span><br>no estimate: inside or within 2 m of a building`;
+    const dir = (Math.atan2(c.ux, c.uy) * 180 / Math.PI + 360) % 360;
+    return `<span class="m">(${x.toFixed(0)}, ${y.toFixed(0)}) m</span><br>speed&nbsp; ${c.sp.toFixed(2)} m/s<br>towards ${dir.toFixed(0)}°<br>σ&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; ${c.se.toFixed(2)} m/s<br>&nbsp;iface ${c.sei.toFixed(3)} m/s<br>ball R ${c.R.toFixed(1)} m`;
+  }
+
+  // ---- pan / zoom
+  let drag = null;
+  const clampView = () => { view.k = Math.min(24, Math.max(1, view.k)); const hw = W0 / 2 / view.k, hh = H0 / 2 / view.k; view.cx = Math.min(D.max[0] - hw, Math.max(D.min[0] + hw, view.cx)); view.cy = Math.min(D.max[1] - hh, Math.max(D.min[1] + hh, view.cy)); };
+  function zoomAt(px, py, f) { const [x, y] = inv(px, py); view.k *= f; clampView(); const [x2, y2] = inv(px, py); view.cx += x - x2; view.cy += y - y2; clampView(); draw(); }
+  cv.addEventListener("wheel", e => { e.preventDefault(); const r = cv.getBoundingClientRect(); zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+  cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy }; cv.setPointerCapture(e.pointerId); cv.classList.add("drag"); tip.hidden = true; });
+  cv.addEventListener("pointerup", e => { drag = null; cv.classList.remove("drag"); });
+  cv.addEventListener("pointermove", e => {
+    const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+    if (drag) { view.cx = drag.cx - (e.clientX - drag.x) / (base * view.k); view.cy = drag.cy + (e.clientY - drag.y) / (base * view.k); clampView(); draw(); return; }
+    const html = hover(px, py);
+    if (!html) { tip.hidden = true; return; }
+    tip.innerHTML = html; tip.hidden = false;
+    tip.style.left = Math.min(px + 14, r.width - tip.offsetWidth - 4) + "px";
+    tip.style.top = (py + 14 + tip.offsetHeight > r.height ? py - tip.offsetHeight - 10 : py + 14) + "px";
+  });
+  cv.addEventListener("pointerleave", () => tip.hidden = true);
+  document.getElementById("zin").onclick = () => zoomAt(w / 2, h / 2, 1.6);
+  document.getElementById("zout").onclick = () => zoomAt(w / 2, h / 2, 1 / 1.6);
+  document.getElementById("zreset").onclick = () => { view.k = 1; view.cx = D.min[0] + W0 / 2; view.cy = D.min[1] + H0 / 2; draw(); };
+
+  // ================= walkthrough =================
+  const P = D.process;
+  const pcv = document.getElementById("pcv");
+  const wst = { step: 0, node: 0 };
+  // Block whose merged wall absorbed the most register footprints.
+  const insideRing = (x, y, ring) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > y) !== (yj > y) && x < xi + (y - yi) * (xj - xi) / (yj - yi)) c = !c; } return c; };
+  const mergeCounts = D.obstacles.map(o => D.raw.filter(b => { const n = b.ring.length; const cx = b.ring.reduce((a, p) => a + p[0], 0) / n, cy = b.ring.reduce((a, p) => a + p[1], 0) / n; return insideRing(cx, cy, o); }).length);
+  const bigBlock = mergeCounts.indexOf(Math.max(...mergeCounts));
+  const bboxOf = (pts, pad) => { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); return [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad]; };
+  const full = [D.min[0], D.min[1], D.max[0], D.max[1]];
+
+  function frameP(bb) {
+    const r = pcv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    pcv.width = Math.round(r.width * dpr); pcv.height = Math.round(r.height * dpr);
+    const ctx = pcv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const [x0, y0, x1, y1] = bb, k = Math.min(r.width / (x1 - x0), r.height / (y1 - y0));
+    const ox = (r.width - k * (x1 - x0)) / 2, oy = (r.height - k * (y1 - y0)) / 2;
+    const T = { X: x => ox + (x - x0) * k, Y: y => r.height - oy - (y - y0) * k, k, w: r.width, h: r.height };
+    ctx.fillStyle = css("--street"); ctx.fillRect(0, 0, r.width, r.height);
+    return [ctx, T];
+  }
+  const ring = (ctx, T, pts) => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(T.X(x), T.Y(y)) : ctx.moveTo(T.X(x), T.Y(y))); ctx.closePath(); };
+  const lineP = (ctx, T, pts) => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(T.X(x), T.Y(y)) : ctx.moveTo(T.X(x), T.Y(y))); ctx.stroke(); };
+  function buildings(ctx, T) { ctx.fillStyle = css("--building"); ctx.strokeStyle = css("--building-edge"); ctx.lineWidth = 1; for (const o of D.obstacles) { ring(ctx, T, o); ctx.fill(); ctx.stroke(); } }
+  function tilesP(ctx, T) {
+    ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+    for (let i = 0; i <= D.tiles[0]; i++) { const x = D.min[0] + i * D.tile; ctx.beginPath(); ctx.moveTo(T.X(x), T.Y(D.min[1])); ctx.lineTo(T.X(x), T.Y(D.max[1])); ctx.stroke(); }
+    for (let j = 0; j <= D.tiles[1]; j++) { const y = D.min[1] + j * D.tile; ctx.beginPath(); ctx.moveTo(T.X(D.min[0]), T.Y(y)); ctx.lineTo(T.X(D.max[0]), T.Y(y)); ctx.stroke(); }
+    ctx.setLineDash([]);
+  }
+  const dot = (ctx, T, [x, y], r, fill, stroke) => { ctx.beginPath(); ctx.arc(T.X(x), T.Y(y), r, 0, 2 * Math.PI); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.lineWidth = 2; ctx.strokeStyle = stroke; ctx.stroke(); } };
+  const fmtN = v => v.toLocaleString();
+  const facts = list => document.getElementById("step-facts").innerHTML = list.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+
+  const STEPS = [
+    { label: "1 · Footprints", title: "Turn register footprints into walls",
+      body: () => `The register stores each building separately, so terraced blocks share walls and leave slivers a few centimetres wide. Those would trap walks and cut off pockets with no inflow. Footprints are grown by 0.25 m, unioned and shrunk back, which closes gaps under 0.5 m and leaves outer walls where they were. Red: register outlines. Grey: merged walls. ${mergeCounts[bigBlock] > 1 ? `This wall absorbed ${mergeCounts[bigBlock]} footprints.` : "These buildings stand apart, so nothing merges here; across the whole district 249 footprints became 217 walls."}`,
+      facts: () => [["Footprints", fmtN(D.merge.input)], ["Merged walls", fmtN(D.merge.obstacles)], ["Union area", Math.round(D.merge.input_area).toLocaleString() + " m²"]],
+      draw: () => { const [ctx, T] = frameP(mergeCounts[bigBlock] > 1 ? bboxOf(D.obstacles[bigBlock], 20) : bboxOf(D.obstacles.flat(), 15)); buildings(ctx, T); ctx.strokeStyle = css("--raw-edge"); ctx.lineWidth = 1.5; for (const b of D.raw) { ring(ctx, T, b.ring); ctx.stroke(); } } },
+    { label: "2 · Tiles", title: "Cut the district into tiles with interface nodes",
+      body: () => `The ${(D.max[0] - D.min[0]).toFixed(0)} × ${(D.max[1] - D.min[1]).toFixed(0)} m box is split into ${D.tiles[0]} × ${D.tiles[1]} tiles of ${D.tile} m. Every tile edge inside the box is an interface, and nodes sit on it every ${D.node_spacing} m, stopping where a building crosses the edge. The node values are the unknowns of the solve; once they are known, every tile can be evaluated on its own.`,
+      facts: () => [["Interface nodes", fmtN(M.nodes.length)], ["Local domains", fmtN(M.report.domains)], ["Node spacing", D.node_spacing + " m"]],
+      draw: () => { const [ctx, T] = frameP(full); tilesP(ctx, T); buildings(ctx, T); const c = css("--node"); for (const n of M.nodes) dot(ctx, T, n, 1.4, c); } },
+    { label: "3 · Walks", title: "Random walks from each node", opts: true,
+      body: () => { const n = P.nodes[wst.node]; return `Each node starts ${fmtN(M.walks_per_node)} Walk on Stars paths inside its local domain (blue): the two tiles sharing its edge, or the 2 × 2 tiles around a grid corner. A path takes star-shaped jumps, reflects off walls and picks up wall-flux terms, and ends on the domain outline, where the value is interpolated from the neighbouring nodes. Averaging those end points gives one row of the interface system. Shown: 8 paths from this ${n.label}.`; },
+      facts: () => { const n = P.nodes[wst.node]; return [["Node", `(${n.pos[0].toFixed(0)}, ${n.pos[1].toFixed(0)}) m`], ["Walks per node", fmtN(M.walks_per_node)], ["Domain", `${(n.domain[2] - n.domain[0]).toFixed(0)} × ${(n.domain[3] - n.domain[1]).toFixed(0)} m`]]; },
+      draw: () => { const n = P.nodes[wst.node], [a, b, c, d] = n.domain; const [ctx, T] = frameP([a - 15, b - 15, c + 15, d + 15]);
+        ctx.fillStyle = css("--accent-soft"); ctx.fillRect(T.X(a), T.Y(d), T.X(c) - T.X(a), T.Y(b) - T.Y(d)); tilesP(ctx, T); buildings(ctx, T);
+        ctx.strokeStyle = css("--accent"); ctx.lineWidth = 2; ctx.strokeRect(T.X(a), T.Y(d), T.X(c) - T.X(a), T.Y(b) - T.Y(d));
+        ctx.strokeStyle = css("--node"); ctx.lineWidth = 1.2; ctx.globalAlpha = 0.85; for (const w of n.walks) { lineP(ctx, T, w); const e = w[w.length - 1]; ctx.fillStyle = css("--node"); ctx.fillRect(T.X(e[0]) - 3, T.Y(e[1]) - 3, 6, 6); } ctx.globalAlpha = 1;
+        dot(ctx, T, n.pos, 5, css("--ink"), css("--surface")); } },
+    { label: "4 · System", title: "Assemble one sparse linear system",
+      body: () => `Row i says u_i = Σ P_ij u_j + b_i, where P_ij is the average interpolation weight that node j received at the walk end points and b_i collects the outer-box values and wall-flux terms. Every node only talks to nodes on its own domain outline, so the matrix I − P is very sparse. A sparse LU factorisation solves it, and the residual is checked. Each pixel is a block of rows and columns; darker means more nonzeros.`,
+      facts: () => [["Unknowns", fmtN(P.matrix.n)], ["Nonzeros", fmtN(P.matrix.nnz)], ["Filled", (100 * P.matrix.nnz / P.matrix.n ** 2).toFixed(2) + "%"], ["LU solve", M.report.solve_seconds.toFixed(2) + " s"]],
+      draw: () => { const r = pcv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; pcv.width = Math.round(r.width * dpr); pcv.height = Math.round(r.height * dpr);
+        const ctx = pcv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = css("--surface"); ctx.fillRect(0, 0, r.width, r.height);
+        const B = P.matrix.bins, sz = Math.min(r.width, r.height) - 24, cell = sz / B, ox = (r.width - sz) / 2, oy = 12, mx = Math.log1p(Math.max(...P.matrix.counts));
+        ctx.strokeStyle = css("--axis"); ctx.strokeRect(ox, oy, sz, sz);
+        for (let i = 0; i < B; i++) for (let j = 0; j < B; j++) { const c = P.matrix.counts[i * B + j]; if (!c) continue; const col = ramp(BLUE, 0.25 + 0.75 * Math.log1p(c) / mx); ctx.fillStyle = `rgb(${col.map(Math.round).join(",")})`; ctx.fillRect(ox + j * cell, oy + i * cell, Math.max(1, cell), Math.max(1, cell)); } } },
+    { label: "5 · Solve", title: "Solve, eight times over",
+      body: () => `The walks of each row are split into 8 independent replicates. The pooled system gives the node values; solving each replicate separately shows how much they move, which is the error bar, including any bias the nonlinear solve adds. Map: node σ. Chart: the 8 replicate values (dots) and the pooled value ± σ (bar) at the three example nodes, relative to the pooled value.`,
+      facts: () => [["Node σ, median", q(M.nodes.map(n => n[2]), 0.5).toFixed(2) + " m²/s"], ["Node σ, 90th percentile", q(M.nodes.map(n => n[2]), 0.9).toFixed(2) + " m²/s"], ["Replicates", String(P.nodes[0].replicates.length)]],
+      extra: () => { const W = 320, H = 150, m = 16, rows = P.nodes; const spread = Math.max(...rows.flatMap(n => n.replicates.map(v => Math.abs(v - n.value)).concat([2 * n.std_error]))) * 1.15;
+        const X = v => W / 2 + v / spread * (W / 2 - m);
+        let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Replicate values at three nodes"><line x1="${W / 2}" x2="${W / 2}" y1="6" y2="${H - 18}" stroke="${css("--axis")}"/>`;
+        rows.forEach((n, i) => { const y = 26 + i * 40; svg += `<text x="4" y="${y - 10}">${n.label}</text><rect x="${X(-n.std_error)}" y="${y - 4}" width="${X(n.std_error) - X(-n.std_error)}" height="8" rx="2" fill="${css("--accent-soft")}" stroke="${css("--accent")}"/>`;
+          for (const v of n.replicates) svg += `<circle cx="${X(v - n.value)}" cy="${y}" r="3.5" fill="${css("--node")}" stroke="${css("--surface")}" stroke-width="1"/>`; });
+        svg += `<text x="${W / 2}" y="${H - 4}" text-anchor="middle">replicate − pooled (±${spread.toFixed(1)} m²/s across)</text></svg>`; return svg; },
+      draw: () => { const [ctx, T] = frameP(full); tilesP(ctx, T); buildings(ctx, T); const hi = q(M.nodes.map(n => n[2]), 0.95);
+        for (const n of M.nodes) { const col = ramp(AMBER, n[2] / hi); dot(ctx, T, n, 1.8, `rgb(${col.map(Math.round).join(",")})`); }
+        for (const n of P.nodes) dot(ctx, T, n.pos, 5, null, css("--ink")); } },
+    { label: "6 · Velocity", title: "Velocity at a street cell",
+      body: () => { const m = P.mirror; return `Velocity is the gradient of the potential, estimated from pairs of opposite points on a circle around the cell, each continued by a walk. A plain circle may not touch any wall (dashed, ${m.plain_radius.toFixed(1)} m here). Because the potential has zero normal derivative on a straight wall, it can be mirrored across it, so the circle may cross the wall (solid, ${m.radius.toFixed(1)} m): points beyond the wall use their mirror image inside the street. This cell, ${m.plain_radius.toFixed(1)} m from a straight wall, has the largest gain in the scene: a ${(m.radius / m.plain_radius).toFixed(0)}× larger circle.`; },
+      facts: () => { const m = P.mirror, sp = Math.hypot(...m.velocity); return [["Cell", `(${m.x[0].toFixed(0)}, ${m.x[1].toFixed(0)}) m`], ["Speed", sp.toFixed(2) + " m/s"], ["σ", m.std_error.toFixed(3) + " m/s"], ["Ball radius", `${m.radius.toFixed(1)} m (plain ${m.plain_radius.toFixed(1)} m)`]]; },
+      draw: () => { const m = P.mirror, R = m.radius; const [ctx, T] = frameP([m.x[0] - 1.6 * R, m.x[1] - 1.2 * R, m.x[0] + 1.6 * R, m.x[1] + 1.2 * R]); buildings(ctx, T);
+        const [nx, ny] = m.normal, [ax, ay] = m.line_point, L = 4 * R; ctx.strokeStyle = css("--accent"); ctx.lineWidth = 1.5; ctx.setLineDash([2, 3]);
+        ctx.beginPath(); ctx.moveTo(T.X(ax - ny * L), T.Y(ay + nx * L)); ctx.lineTo(T.X(ax + ny * L), T.Y(ay - nx * L)); ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = css("--node"); ctx.lineWidth = 1; ctx.globalAlpha = 0.6; for (const s of m.samples) lineP(ctx, T, s.walk); ctx.globalAlpha = 1;
+        ctx.strokeStyle = css("--ink"); ctx.lineWidth = 1.2; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.arc(T.X(m.x[0]), T.Y(m.x[1]), m.plain_radius * T.k, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+        ctx.lineWidth = 2; ctx.strokeStyle = css("--accent"); ctx.beginPath(); ctx.arc(T.X(m.x[0]), T.Y(m.x[1]), R * T.k, 0, 2 * Math.PI); ctx.stroke();
+        for (const s of m.samples) { const moved = s.sphere[0] !== s.image[0] || s.sphere[1] !== s.image[1];
+          if (moved) { ctx.strokeStyle = css("--accent"); ctx.lineWidth = 1; ctx.setLineDash([2, 2]); lineP(ctx, T, [s.sphere, s.image]); ctx.setLineDash([]); dot(ctx, T, s.sphere, 3, null, css("--accent")); }
+          dot(ctx, T, s.image, 3.5, css("--accent")); }
+        dot(ctx, T, m.x, 5, css("--ink"), css("--surface")); } },
+    { label: "7 · Streamlines", title: "Trace streamlines through the velocity grid",
+      body: () => `Every street cell gets a velocity and an error bar. Streamlines are traced through the interpolated grid with fourth-order Runge–Kutta in ${D.streamlines.step} m steps, from evenly spaced seeds on the upwind edge and from a lattice of street points. This is the map at the top of the page.`,
+      facts: () => { const c = D.streamlines.checks.upwind_stops; return [["Street cells", fmtN(live.length)], ["Upwind lines", String(D.streamlines.upwind.length)], ["Reach the far edge", String(c.left_domain)], ["Stopped at a wall", String(c.blocked)]]; },
+      draw: () => { const [ctx, T] = frameP(full); ctx.imageSmoothingEnabled = false; ctx.drawImage(fieldImage(LAYERS[0]), T.X(D.min[0]), T.Y(D.max[1]), T.X(D.max[0]) - T.X(D.min[0]), T.Y(D.min[1]) - T.Y(D.max[1])); buildings(ctx, T);
+        ctx.strokeStyle = css("--arrow"); ctx.lineWidth = 0.9; ctx.globalAlpha = 0.8; D.streamlines.upwind.forEach(l => lineP(ctx, T, l.points)); ctx.globalAlpha = 1; } },
+  ].filter(st => !((st.label.startsWith("3") || st.label.startsWith("5")) && !(P && P.nodes.length)) && !(st.label.startsWith("6") && !(P && P.mirror)));
+  const stepsEl = document.getElementById("steps");
+  STEPS.forEach((st, i) => { const b = document.createElement("button"); b.id = "step-" + i; b.textContent = st.label; b.onclick = () => { wst.step = i; drawStep(); }; stepsEl.appendChild(b); });
+  document.getElementById("step-prev").onclick = () => { wst.step = (wst.step + STEPS.length - 1) % STEPS.length; drawStep(); };
+  document.getElementById("step-next").onclick = () => { wst.step = (wst.step + 1) % STEPS.length; drawStep(); };
+  function drawStep() {
+    const st = STEPS[wst.step];
+    document.querySelectorAll("#steps button").forEach((b, i) => b.setAttribute("aria-pressed", i === wst.step));
+    document.getElementById("step-title").textContent = st.title;
+    document.getElementById("step-body").textContent = st.body();
+    facts(st.facts());
+    document.getElementById("step-extra").innerHTML = st.extra ? st.extra() : "";
+    const opts = document.getElementById("step-opts");
+    opts.innerHTML = ""; opts.hidden = !st.opts;
+    if (st.opts) P.nodes.forEach((n, i) => { const b = document.createElement("button"); b.id = "node-" + i; b.textContent = n.label; b.setAttribute("aria-pressed", i === wst.node); b.onclick = () => { wst.node = i; drawStep(); }; opts.appendChild(b); });
+    st.draw();
+  }
+  if (P) drawStep(); else document.getElementById("walkthrough").hidden = true;
+
+  draw();
+  let raf = 0; const re = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { imgKey = ""; draw(); if (P) drawStep(); }); };
+  window.addEventListener("resize", re);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", re);
+  new MutationObserver(re).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+})();
+</script>
