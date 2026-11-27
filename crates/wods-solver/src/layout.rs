@@ -30,6 +30,8 @@
 //!   vertex lies on the boundary of every co-edge domain that touches it, so it
 //!   needs its own equation.
 //! * **Tile** domain: one tile, used to evaluate query points after the solve.
+//! * **Block** domain: a 3 × 3 patch of tiles around a query tile (clamped to
+//!   the grid), used for gradients so interfaces stay at least a tile away.
 //!
 //! Each domain's absorbing boundary is its block outline, one segment per grid
 //! edge; its reflecting boundary is every obstacle whose bounding box touches
@@ -88,6 +90,8 @@ pub enum DomainKind {
     CoEdge(usize),
     CoVertex(usize, usize),
     Tile(usize, usize),
+    /// Any block `[i0, i1, j0, j1]` of tiles (gradient evaluation patches).
+    Block([usize; 4]),
 }
 
 /// Local walk domain: a rectangular block of tiles `[i0, i1) × [j0, j1)`.
@@ -311,6 +315,7 @@ impl Layout {
             }
             DomainKind::CoVertex(i, j) => [i - 1, i + 1, j - 1, j + 1],
             DomainKind::Tile(i, j) => [i, i + 1, j, j + 1],
+            DomainKind::Block(b) => b,
         }
     }
 
@@ -379,6 +384,7 @@ impl Layout {
             DomainKind::CoEdge(_) => 1,
             DomainKind::CoVertex(..) => 2,
             DomainKind::Tile(..) => 3,
+            DomainKind::Block(_) => 4,
         });
         for b in block {
             h.u64(b as u64);

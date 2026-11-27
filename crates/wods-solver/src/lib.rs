@@ -37,7 +37,7 @@ use std::{collections::HashMap, sync::Arc, time::Instant};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use wods_geom::{GeomError, Polygon, Vec2};
-use wods_mc::{estimate_transition, McError, ScalarField, StreamKey, WalkConfig};
+use wods_mc::{estimate_gradient_row, estimate_transition, McError, ScalarField, StreamKey, WalkConfig};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SolverError {
@@ -93,6 +93,18 @@ pub struct InterfaceSolution {
     /// `values` from each single-replicate solve.
     pub replicate_values: Vec<Vec<f64>>,
     pub mean_steps: f64,
+}
+
+/// Tiled gradient estimate (velocity `u = ∇φ` for potential flow).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GradientPoint {
+    pub mean: Vec2,
+    /// Componentwise `sqrt(walk² + interface²)`.
+    pub std_error: Vec2,
+    pub walk_std_error: Vec2,
+    pub interface_std_error: Vec2,
+    /// Ball radius at the point (variance grows like `1/radius²`).
+    pub radius: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -321,6 +333,86 @@ impl<'a> TiledSolver<'a> {
             out[q] = Some(e);
         }
         Ok(out.into_iter().map(|e| e.expect("every query belongs to one tile")).collect())
+    }
+
+    /// Estimate `∇u` at each query point with `samples` antithetic pairs, in
+    /// the 3 × 3 tile block around the point's tile. Points closer than
+    /// `min_ball_radius` to a wall or the outer box are rejected
+    /// ([`McError::TooCloseToBoundary`]).
+    pub fn gradient(&self, points: &[Vec2], samples: u64, min_ball_radius: f64) -> Result<Vec<GradientPoint>, SolverError> {
+        let mut by_tile: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (q, &p) in points.iter().enumerate() {
+            let t = self.layout.tile_of(p).ok_or(SolverError::OutsideDomain(p))?;
+            if self.layout.in_obstacle(p) {
+                return Err(SolverError::OutsideDomain(p));
+            }
+            by_tile.entry(t).or_default().push(q);
+        }
+        let mut tiles: Vec<_> = by_tile.into_iter().collect();
+        tiles.sort_unstable_by_key(|(t, _)| *t);
+        let (nx, ny) = (self.layout.nx, self.layout.ny);
+        let r = self.solution.replicate_values.len();
+        let results: Vec<Vec<(usize, GradientPoint)>> = tiles
+            .par_iter()
+            .map(|((i, j), qs)| -> Result<_, SolverError> {
+                let (i, j) = (*i, *j);
+                let kind = DomainKind::Block([i.saturating_sub(1), (i + 2).min(nx), j.saturating_sub(1), (j + 2).min(ny)]);
+                let domain = self.layout.domain(kind)?;
+                let sig = combine(self.settings, self.layout.domain_signature(kind, &[]));
+                let map = DomainExitMap { layout: &self.layout, domain: &domain, dirichlet: self.scene.dirichlet };
+                let local: Vec<f64> = domain.unknowns.iter().map(|&g| self.solution.values[g as usize]).collect();
+                qs.par_iter()
+                    .map(|&q| {
+                        let p = points[q];
+                        let key = StreamKey { run_seed: self.config.run_seed, tile_id: sig ^ 0x6AD1, query_id: position_key(p) };
+                        let row = estimate_gradient_row(
+                            &domain.boundary,
+                            self.scene.source,
+                            &self.config.walk,
+                            p,
+                            samples,
+                            min_ball_radius,
+                            key,
+                            &map,
+                            Some(&local),
+                        )?;
+                        if row.truncated > 0 {
+                            return Err(SolverError::Truncated { count: row.truncated, what: "gradient points" });
+                        }
+                        let (mean, cov) = row.value_stats.expect("values were supplied");
+                        let proj = |w: &[f64]| -> Vec<f64> {
+                            self.solution
+                                .replicate_values
+                                .iter()
+                                .map(|v| domain.unknowns.iter().zip(w).map(|(&g, w)| w * v[g as usize]).sum())
+                                .collect()
+                        };
+                        let spread = |xs: Vec<f64>| {
+                            let m = xs.iter().sum::<f64>() / r as f64;
+                            (xs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / ((r - 1) * r) as f64).sqrt()
+                        };
+                        let iface = Vec2::new(spread(proj(&row.weights_x)), spread(proj(&row.weights_y)));
+                        let n = samples as f64;
+                        let walk = Vec2::new((cov[0][0] / n).sqrt(), (cov[1][1] / n).sqrt());
+                        Ok((
+                            q,
+                            GradientPoint {
+                                mean,
+                                std_error: Vec2::new(walk.x.hypot(iface.x), walk.y.hypot(iface.y)),
+                                walk_std_error: walk,
+                                interface_std_error: iface,
+                                radius: row.radius,
+                            },
+                        ))
+                    })
+                    .collect()
+            })
+            .collect::<Result<_, _>>()?;
+        let mut out = vec![None; points.len()];
+        for (q, g) in results.into_iter().flatten() {
+            out[q] = Some(g);
+        }
+        Ok(out.into_iter().map(|g| g.expect("every query belongs to one tile")).collect())
     }
 
     fn evaluate_one(

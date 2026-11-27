@@ -19,8 +19,9 @@
 //! is classified as lying on that side of the edge. Consequence: from a point
 //! on edge `e`, the endpoint of `e` at a **convex** corner is a silhouette (the
 //! wall bends away and the tangent line beyond it is a shadow boundary), while
-//! at a **concave** corner it is not. Without a hint, near-zero distances are
-//! treated as non-silhouette (a measure-zero case for interior points).
+//! at a **concave** corner it is not. Without a hint the side is unknown and
+//! the vertex counts as a silhouette: a smaller star is always valid, a larger
+//! one would be biased (a walker 1e-10 off a wall must not see past its corner).
 //!
 //! Polylines that share an endpoint are not stitched; the shared vertex counts
 //! as two open ends (conservative: smaller stars, still correct).
@@ -184,7 +185,7 @@ fn is_silhouette(x: Vec2, c: &SilhouetteCandidate, tol: f64, inward: Option<Vec2
     };
     match (side(x, p, c.p - p, tol, inward), side(x, c.p, q - c.p, tol, inward)) {
         (Some(l0), Some(l1)) => l0 != l1,
-        _ => false,
+        _ => true, // ambiguous side: conservative
     }
 }
 
@@ -232,6 +233,14 @@ mod tests {
         let b = unit_square_obstacle();
         assert_eq!(b.silhouette_distance(Vec2::new(1.0, 0.3), 1e-12, Some(-Vec2::X)), f64::INFINITY);
         assert_eq!(b.silhouette_distance(Vec2::new(0.4, 0.3), 1e-12, None), f64::INFINITY);
+    }
+
+    #[test]
+    fn ambiguous_side_counts_as_silhouette() {
+        // 1e-13 off the right wall, inside the tolerance, no hint: corners are silhouettes.
+        let b = unit_square_obstacle();
+        let d = b.silhouette_distance(Vec2::new(1.0 + 1e-13, 0.3), 1e-12, None);
+        assert!((d - 0.3).abs() < 1e-12);
     }
 
     #[test]

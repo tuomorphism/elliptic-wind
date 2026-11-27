@@ -12,7 +12,8 @@ pub struct WalkConfig {
     pub min_star_radius: f64,
     /// Walks still running after this many steps are truncated (and reported).
     pub max_steps: u32,
-    /// Rays ignore hits with `t ≤ ray_offset` (self-intersection guard after reflection).
+    /// Rays from a walker sitting on a wall ignore hits with `t ≤ ray_offset`
+    /// (self-intersection guard). Rays from interior points use `t > 0`.
     pub ray_offset: f64,
     /// Points closer than this to an edge line count as on it (silhouette test).
     pub silhouette_tol: f64,
@@ -76,6 +77,14 @@ impl<'a> Problem<'a> {
 
     pub fn boundary(&self) -> &'a Boundary {
         self.boundary
+    }
+
+    pub fn dirichlet(&self) -> ScalarField<'a> {
+        self.dirichlet
+    }
+
+    pub fn source(&self) -> Option<ScalarField<'a>> {
+        self.source
     }
 }
 
@@ -165,17 +174,20 @@ pub fn first_passage<R: Rng + ?Sized>(
             cd.distance.min(ds.max(cfg.min_star_radius))
         };
         on_step(StepInfo { x, radius: r, on_neumann: on_neumann.is_some() });
+        // The self-intersection guard only applies on a wall; from an interior
+        // point, however close to a wall, every hit counts (else it would leak).
+        let t_min = if on_neumann.is_some() { cfg.ray_offset } else { 0.0 };
 
         if let Some(f) = source {
             let w = sample_direction(rng, on_neumann);
             let rho = r * (rng.random::<f64>() * rng.random::<f64>()).sqrt();
-            if b.ray_neumann(x, w, cfg.ray_offset, rho).is_none() {
+            if b.ray_neumann(x, w, t_min, rho).is_none() {
                 source_acc += 0.25 * r * r * f(x + rho * w);
             }
         }
 
         let v = sample_direction(rng, on_neumann);
-        match b.ray_neumann(x, v, cfg.ray_offset, r) {
+        match b.ray_neumann(x, v, t_min, r) {
             Some(hit) => {
                 x = hit.point;
                 on_neumann = Some(hit.normal);

@@ -102,3 +102,37 @@ fn cylinder_tiled_matches_exact_and_untiled() {
         assert!((t.mean - u.mean).abs() < tol, "tiled {:.5} vs untiled {:.5} at {p}", t.mean, u.mean);
     }
 }
+
+/// Tiled velocity for the cylinder against the analytic `∇φ`, plus a check
+/// that a linear potential gives its exact constant gradient.
+#[test]
+fn tiled_gradients() {
+    const A: f64 = 0.5;
+    let phi = |p: Vec2| p.x * (1.0 + A * A / p.length_squared());
+    let vel = |p: Vec2| {
+        let r4 = p.length_squared().powi(2);
+        Vec2::new(1.0 + A * A * (p.y * p.y - p.x * p.x) / r4, -2.0 * A * A * p.x * p.y / r4)
+    };
+    let disk = Polygon::regular(Vec2::ZERO, A, 128).unwrap();
+    let obstacles = [disk];
+    let scene = Scene { min: Vec2::splat(-2.0), max: Vec2::splat(2.0), obstacles: &obstacles, dirichlet: &phi, source: None, data_version: 0 };
+    let scale = 32f64.sqrt();
+    let s = TiledSolver::solve(scene, config(4, 1.0 / 16.0, scale, 256)).unwrap();
+    let pts = [Vec2::new(-0.9, 0.3), Vec2::new(0.0, 0.8), Vec2::new(1.2, -0.6), Vec2::new(-1.5, -1.5), Vec2::new(0.7, 0.7)];
+    let g = s.gradient(&pts, 20_000, 1e-3).unwrap();
+    for (p, e) in pts.iter().zip(&g) {
+        let err = e.mean - vel(*p);
+        eprintln!("grad {p}: err ({:+.2e}, {:+.2e}) se ({:.2e}, {:.2e}) iface ({:.1e}, {:.1e}) R {:.2}",
+            err.x, err.y, e.std_error.x, e.std_error.y, e.interface_std_error.x, e.interface_std_error.y, e.radius);
+        assert!(err.x.abs() < 4.0 * e.std_error.x + 1e-2 && err.y.abs() < 4.0 * e.std_error.y + 1e-2, "at {p}: {:?} vs {:?}", e.mean, vel(*p));
+    }
+
+    let lin = |p: Vec2| 0.3 + 2.0 * p.x - 0.5 * p.y;
+    let scene = Scene { min: Vec2::ZERO, max: Vec2::ONE, obstacles: &[], dirichlet: &lin, source: None, data_version: 0 };
+    let s = TiledSolver::solve(scene, config(3, 0.05, 2f64.sqrt(), 256)).unwrap();
+    let g = s.gradient(&[Vec2::new(0.5, 0.5), Vec2::new(0.2, 0.8)], 20_000, 1e-3).unwrap();
+    for e in &g {
+        let err = e.mean - Vec2::new(2.0, -0.5);
+        assert!(err.x.abs() < 4.0 * e.std_error.x + 1e-3 && err.y.abs() < 4.0 * e.std_error.y + 1e-3, "{e:?}");
+    }
+}

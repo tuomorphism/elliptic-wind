@@ -36,11 +36,13 @@
 //! in a fixed order, so results are bitwise reproducible across thread counts.
 
 mod estimate;
+mod gradient;
 mod rng;
 mod transition;
 mod walk;
 
 pub use estimate::{estimate_point, estimate_points, Estimate};
+pub use gradient::{estimate_gradient, estimate_gradient_row, GradientEstimate, GradientRow};
 pub use rng::{walk_rng, StreamKey};
 pub use transition::{estimate_transition, ExitContribution, ExitMap, TransitionRow, MAX_STENCIL};
 pub use walk::{first_passage, walk, walk_observed, Exit, Problem, ScalarField, StepInfo, WalkConfig, WalkSample};
@@ -53,6 +55,8 @@ pub enum McError {
     InvalidConfig(&'static str),
     #[error("problem has no absorbing (Dirichlet) boundary; pure-Neumann problems are ill-posed")]
     NoDirichlet,
+    #[error("point {x:?} is only {radius:.3e} from a boundary; too close for a gradient estimate")]
+    TooCloseToBoundary { x: Vec2, radius: f64 },
     #[error("non-finite walk value at query {x:?}, sample {sample}")]
     NonFinite { x: Vec2, sample: u64 },
 }
