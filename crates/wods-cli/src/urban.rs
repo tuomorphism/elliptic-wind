@@ -99,7 +99,7 @@ pub fn run(
         .map(|i| min + (max - min) * Vec2::new((i % 40) as f64 + 0.5, (i / 40) as f64 + 0.5) / Vec2::new(40.0, 30.0))
         .filter(|&p| !s.layout.in_obstacle(p) && prep.obstacles.iter().all(|o| o.segments().all(|e| e.distance(p) > 2.0)))
         .collect();
-    let v = model.velocity(s.gradient(&pts, 256, 2.0)?);
+    let v = model.velocity(s.gradient(&pts, 256, 1.0, model.mirror())?);
     let mut sw: Vec<f64> = v.iter().map(|g| g.walk_std_error.length()).collect();
     let mut si: Vec<f64> = v.iter().map(|g| g.interface_std_error.length()).collect();
     let mut speed: Vec<f64> = v.iter().map(|g| g.mean.length()).collect();
@@ -126,6 +126,11 @@ struct Model {
 }
 
 impl Model {
+    /// Mirror-ball offset: `u + c·y` has zero wall flux (`c = U` for ψ, 0 for φ).
+    fn mirror(&self) -> Option<Vec2> {
+        Some(if self.disturbance { self.wind } else { Vec2::ZERO })
+    }
+
     /// Turn solver gradients into velocities (add `U` for the disturbance).
     fn velocity(&self, mut g: Vec<wods_solver::GradientPoint>) -> Vec<wods_solver::GradientPoint> {
         if self.disturbance {
@@ -167,25 +172,39 @@ fn export_bundle(
     let (gx, gy) = (((max.x - min.x) / grid).round() as usize, ((max.y - min.y) / grid).round() as usize);
     let cells: Vec<Vec2> =
         (0..gx * gy).map(|i| min + Vec2::new((i % gx) as f64 + 0.5, (i / gx) as f64 + 0.5) * grid).collect();
-    // Street points at least 2 m from any wall; others stay empty.
+    // Street points at least 1 m from any wall; others stay empty.
     let keep: Vec<bool> = cells
         .par_iter()
-        .map(|&p| !s.layout.in_obstacle(p) && wall_distance(&prep.obstacles, p) > 2.0)
+        .map(|&p| !s.layout.in_obstacle(p) && wall_distance(&prep.obstacles, p) > 1.0)
         .collect();
     let pts: Vec<Vec2> = cells.iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| *p).collect();
     let t0 = Instant::now();
-    let v = model.velocity(s.gradient(&pts, pairs, 2.0)?);
+    let v = model.velocity(s.gradient(&pts, pairs, 1.0, model.mirror())?);
     let phi = s.evaluate(&pts, pairs)?;
-    eprintln!("velocity + potential at {} of {} cells in {:.1}s", pts.len(), cells.len(), t0.elapsed().as_secs_f64());
+    eprintln!(
+        "velocity + potential at {} of {} cells in {:.1}s ({} with mirror balls)",
+        pts.len(),
+        cells.len(),
+        t0.elapsed().as_secs_f64(),
+        v.iter().filter(|g| g.mirrored).count()
+    );
     let mut it = v.iter().zip(phi.iter().zip(&pts));
     let r = |x: f64, d: i32| (x * 10f64.powi(d)).round() / 10f64.powi(d);
-    let field: Vec<Option<[f64; 6]>> = keep
+    let field: Vec<Option<[f64; 7]>> = keep
         .iter()
         .map(|&k| {
             k.then(|| {
                 let (g, (p, x)) = it.next().expect("one estimate per kept cell");
                 let se = g.std_error;
-                [r(g.mean.x, 4), r(g.mean.y, 4), r(se.x.hypot(se.y), 4), r(g.interface_std_error.length(), 4), r(model.potential(*x, p.mean), 2), r(g.radius, 2)]
+                [
+                    r(g.mean.x, 4),
+                    r(g.mean.y, 4),
+                    r(se.x.hypot(se.y), 4),
+                    r(g.interface_std_error.length(), 4),
+                    r(model.potential(*x, p.mean), 2),
+                    r(g.radius, 2),
+                    f64::from(u8::from(g.mirrored)),
+                ]
             })
         })
         .collect();
@@ -230,6 +249,7 @@ fn export_bundle(
         "raw": raw,
         "obstacles": obstacles,
         "nodes": nodes,
+        "process": process_data(s, &pts, &v, model, prep),
         "merge": { "input": prep.input_footprints, "obstacles": prep.obstacles.len(), "input_area": prep.input_area,
                    "dropped": prep.dropped_small },
     });
@@ -239,4 +259,105 @@ fn export_bundle(
     fs::write(out, serde_json::to_string(&json)?).with_context(|| format!("writing {}", out.display()))?;
     eprintln!("wrote {}", out.display());
     Ok(())
+}
+
+/// Data for the step-by-step "how the solve works" view: traced walks from a
+/// few representative nodes, the interface system's sparsity pattern, the
+/// replicate solutions at those nodes, and one mirror-ball velocity sample.
+fn process_data(
+    s: &TiledSolver,
+    pts: &[Vec2],
+    v: &[wods_solver::GradientPoint],
+    model: Model,
+    prep: &footprints::Prepared,
+) -> serde_json::Value {
+    use wods_mc::{first_passage, mirror_ball_at, walk_rng, StreamKey, WalkData};
+    use wods_solver::{DomainKind, NodeOwner};
+    let l = &s.layout;
+    let r = |x: f64| (x * 100.0).round() / 100.0;
+    let data = WalkData { source: s.scene.source, flux: s.scene.flux };
+    let trace = |b: &wods_geom::Boundary, start: Vec2, k: u64| -> Vec<[f64; 2]> {
+        let mut pts = Vec::new();
+        let e = first_passage(b, data, &s.config.walk, start, &mut walk_rng(StreamKey { run_seed: 77, tile_id: 0, query_id: 0 }, k), |st| {
+            pts.push([r(st.x.x), r(st.x.y)])
+        });
+        pts.push([r(e.point.x), r(e.point.y)]);
+        pts
+    };
+    // Representative nodes: an edge node and a corner node near the district
+    // centre, and an edge node nudged off a wall.
+    let centre = 0.5 * (s.scene.min + s.scene.max);
+    let near = |pred: &dyn Fn(usize) -> bool| -> Option<usize> {
+        (0..l.nodes.len()).filter(|&i| pred(i)).min_by(|&a, &b| {
+            (l.nodes[a].pos - centre).length().total_cmp(&(l.nodes[b].pos - centre).length())
+        })
+    };
+    let wall_close = |i: usize| wall_distance(&prep.obstacles, l.nodes[i].pos) < 0.01;
+    let picks = [
+        ("edge node", near(&|i| matches!(l.nodes[i].owner, NodeOwner::Edge(_)) && !wall_close(i))),
+        ("grid-corner node", near(&|i| matches!(l.nodes[i].owner, NodeOwner::Vertex(..)))),
+        ("node at a wall", near(&|i| wall_close(i))),
+    ];
+    let nodes: Vec<serde_json::Value> = picks
+        .iter()
+        .filter_map(|(label, id)| {
+            let id = (*id)?;
+            let d = l.node_domain(id as u32).ok()?;
+            let [i0, i1, j0, j1] = d.tiles;
+            let (lo, hi) = (l.vertex(i0, j0), l.vertex(i1, j1));
+            let walks: Vec<_> = (0..8).map(|k| trace(&d.boundary, l.nodes[id].pos, k)).collect();
+            Some(serde_json::json!({
+                "label": label, "id": id, "pos": [r(l.nodes[id].pos.x), r(l.nodes[id].pos.y)],
+                "domain": [lo.x, lo.y, hi.x, hi.y], "walks": walks,
+                "value": s.solution.values[id], "std_error": s.solution.std_error[id],
+                "replicates": s.solution.replicate_values.iter().map(|rv| rv[id]).collect::<Vec<_>>(),
+            }))
+        })
+        .collect();
+    // Sparsity pattern binned to a B × B image.
+    const B: usize = 160;
+    let n = l.nodes.len();
+    let mut bins = vec![0u32; B * B];
+    let mut nnz = 0usize;
+    for i in 0..n {
+        let kind = l.domain_kind_of(i as u32);
+        bins[(i * B / n) * B + i * B / n] += 1; // diagonal
+        nnz += 1;
+        for j in l.block_unknowns(&l.block_edges(l.block_of(kind))) {
+            bins[(i * B / n) * B + j as usize * B / n] += 1;
+            nnz += 1;
+        }
+    }
+    // One mirror-ball velocity sample next to a long wall near the centre.
+    let mirror = pts
+        .iter()
+        .zip(v)
+        .filter(|(_, g)| g.mirrored && g.radius > 8.0)
+        .min_by(|a, b| (*a.0 - centre).length().total_cmp(&(*b.0 - centre).length()))
+        .and_then(|(&x, g)| {
+            let (i, j) = l.tile_of(x)?;
+            let kind = DomainKind::Block([i.saturating_sub(1), (i + 2).min(l.nx), j.saturating_sub(1), (j + 2).min(l.ny)]);
+            let d = l.domain(kind).ok()?;
+            let (radius, a, nrm) = mirror_ball_at(&d.boundary, x)?;
+            let samples: Vec<_> = (0..6)
+                .map(|k| {
+                    let nu = Vec2::from_angle(std::f64::consts::TAU * (k as f64 + 0.3) / 6.0);
+                    let y = x + radius * nu;
+                    let sd = (y - a).dot(nrm);
+                    let img = if sd < 0.0 { y - 2.0 * sd * nrm } else { y };
+                    serde_json::json!({ "sphere": [r(y.x), r(y.y)], "image": [r(img.x), r(img.y)], "walk": trace(&d.boundary, img, 100 + k) })
+                })
+                .collect();
+            let plain = d.boundary.closest_neumann(x).map_or(radius, |c| c.distance);
+            Some(serde_json::json!({
+                "x": [r(x.x), r(x.y)], "radius": r(radius), "plain_radius": r(plain), "line_point": [r(a.x), r(a.y)], "normal": [nrm.x, nrm.y],
+                "velocity": [g.mean.x, g.mean.y], "std_error": g.std_error.length(), "samples": samples,
+            }))
+        });
+    serde_json::json!({
+        "nodes": nodes,
+        "matrix": { "n": n, "nnz": nnz, "bins": B, "counts": bins },
+        "mirror": mirror,
+        "disturbance": model.disturbance,
+    })
 }

@@ -119,7 +119,7 @@ fn tiled_gradients() {
     let scale = 32f64.sqrt();
     let s = TiledSolver::solve(scene, config(4, 1.0 / 16.0, scale, 256)).unwrap();
     let pts = [Vec2::new(-0.9, 0.3), Vec2::new(0.0, 0.8), Vec2::new(1.2, -0.6), Vec2::new(-1.5, -1.5), Vec2::new(0.7, 0.7)];
-    let g = s.gradient(&pts, 20_000, 1e-3).unwrap();
+    let g = s.gradient(&pts, 20_000, 1e-3, None).unwrap();
     for (p, e) in pts.iter().zip(&g) {
         let err = e.mean - vel(*p);
         eprintln!("grad {p}: err ({:+.2e}, {:+.2e}) se ({:.2e}, {:.2e}) iface ({:.1e}, {:.1e}) R {:.2}",
@@ -130,7 +130,7 @@ fn tiled_gradients() {
     let lin = |p: Vec2| 0.3 + 2.0 * p.x - 0.5 * p.y;
     let scene = Scene { min: Vec2::ZERO, max: Vec2::ONE, obstacles: &[], dirichlet: &lin, source: None, flux: None, data_version: 0 };
     let s = TiledSolver::solve(scene, config(3, 0.05, 2f64.sqrt(), 256)).unwrap();
-    let g = s.gradient(&[Vec2::new(0.5, 0.5), Vec2::new(0.2, 0.8)], 20_000, 1e-3).unwrap();
+    let g = s.gradient(&[Vec2::new(0.5, 0.5), Vec2::new(0.2, 0.8)], 20_000, 1e-3, None).unwrap();
     for e in &g {
         let err = e.mean - Vec2::new(2.0, -0.5);
         assert!(err.x.abs() < 4.0 * e.std_error.x + 1e-3 && err.y.abs() < 4.0 * e.std_error.y + 1e-3, "{e:?}");
@@ -161,8 +161,8 @@ fn tiled_disturbance_cylinder() {
     let sf = TiledSolver::solve(full, config(4, 1.0 / 16.0, scale, 256)).unwrap();
     check_nodes(&sd, &psi, 3e-3, "disturbance");
     let pts = [Vec2::new(-0.9, 0.3), Vec2::new(0.0, 0.8), Vec2::new(1.2, -0.6), Vec2::new(0.7, 0.7)];
-    let gd = sd.gradient(&pts, 4_000, 1e-3).unwrap();
-    let gf = sf.gradient(&pts, 4_000, 1e-3).unwrap();
+    let gd = sd.gradient(&pts, 4_000, 1e-3, None).unwrap();
+    let gf = sf.gradient(&pts, 4_000, 1e-3, None).unwrap();
     let mut ratio = Vec::new();
     for ((p, d), f) in pts.iter().zip(&gd).zip(&gf) {
         let err = u_inf + d.mean - vel(*p);

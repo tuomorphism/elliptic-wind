@@ -231,6 +231,35 @@ impl Boundary {
     }
 }
 
+impl Boundary {
+    /// Distance from `x` to the reflecting boundary, ignoring segment `skip`
+    /// and every part of the others outside the closed half-plane
+    /// `{p : (p − a)·n ≥ 0}` (`n` unit). Used for mirror balls: only walls on
+    /// the street side of the mirror wall's line constrain the ball.
+    pub fn neumann_distance_in_halfplane(&self, x: Vec2, skip: usize, a: Vec2, n: Vec2) -> f64 {
+        self.neumann_bvh
+            .nearest(x, |i| {
+                if i as usize == skip {
+                    return f64::INFINITY;
+                }
+                let s = &self.neumann[i as usize];
+                let (da, db) = ((s.a - a).dot(n), (s.b - a).dot(n));
+                // Clip the segment to the half-plane.
+                let (p, q) = match (da >= 0.0, db >= 0.0) {
+                    (true, true) => (s.a, s.b),
+                    (false, false) => return f64::INFINITY,
+                    (true, false) => (s.a, s.a + (da / (da - db)) * (s.b - s.a)),
+                    (false, true) => (s.a + (da / (da - db)) * (s.b - s.a), s.b),
+                };
+                match Segment::new(p, q) {
+                    Ok(c) => (x - c.closest_point(x)).length_squared(),
+                    Err(_) => (x - p).length_squared(), // clipped to a single point
+                }
+            })
+            .map_or(f64::INFINITY, |(dsq, _)| dsq.sqrt())
+    }
+}
+
 /// A point on the reflecting boundary drawn by [`Boundary::sample_neumann_in_disc`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NeumannSample {
@@ -437,6 +466,23 @@ mod tests {
             let brute_l: f64 = b.neumann.iter().filter_map(|s| clip_to_disc(s, x, r).map(|(a, c)| (c - a) * s.length())).sum();
             assert!((b.neumann_length_in_disc(x, r) - brute_l).abs() <= 1e-12 * (1.0 + brute_l));
         }
+    }
+
+    #[test]
+    fn halfplane_distance_ignores_the_far_side() {
+        // Square obstacle; mirror wall = right wall (segment 1), street side x ≥ 1.
+        let b = unit_square_obstacle();
+        let x = Vec2::new(1.5, 0.5);
+        // Without the half-plane, top/bottom walls are 0.5 + away; clipped to x ≥ 1
+        // only their right endpoints remain, at distance sqrt(0.25 + 0.25).
+        let d = b.neumann_distance_in_halfplane(x, 1, Vec2::new(1.0, 0.0), Vec2::X);
+        assert!((d - 0.5f64.sqrt()).abs() < 1e-12, "{d}");
+        // A second obstacle on the street side counts.
+        let other = Polygon::rectangle(Vec2::new(2.0, 0.0), Vec2::new(3.0, 1.0)).unwrap().into_polyline();
+        let sq = Polygon::rectangle(Vec2::ZERO, Vec2::ONE).unwrap().into_polyline();
+        let b2 = Boundary::new(&[], &[sq, other]).unwrap();
+        let d2 = b2.neumann_distance_in_halfplane(Vec2::new(1.8, 0.5), 1, Vec2::new(1.0, 0.0), Vec2::X);
+        assert!((d2 - 0.2).abs() < 1e-12, "{d2}");
     }
 
     #[test]

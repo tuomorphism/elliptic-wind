@@ -113,6 +113,7 @@ pub struct GradientPoint {
     pub interface_std_error: Vec2,
     /// Ball radius at the point (variance grows like `1/radius²`).
     pub radius: f64,
+    pub mirrored: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -344,10 +345,19 @@ impl<'a> TiledSolver<'a> {
     }
 
     /// Estimate `∇u` at each query point with `samples` antithetic pairs, in
-    /// the 3 × 3 tile block around the point's tile. Points closer than
-    /// `min_ball_radius` to a wall or the outer box are rejected
-    /// ([`McError::TooCloseToBoundary`]).
-    pub fn gradient(&self, points: &[Vec2], samples: u64, min_ball_radius: f64) -> Result<Vec<GradientPoint>, SolverError> {
+    /// the 3 × 3 tile block around the point's tile. Points whose ball is
+    /// smaller than `min_ball_radius` are rejected ([`McError::TooCloseToBoundary`]).
+    ///
+    /// `mirror = Some(c)` enables mirror balls across straight walls; the caller
+    /// asserts that `u + c·y` has zero normal derivative on every wall (`c = 0`
+    /// for zero flux, `c = U` for the disturbance `ψ = φ − U·x`).
+    pub fn gradient(
+        &self,
+        points: &[Vec2],
+        samples: u64,
+        min_ball_radius: f64,
+        mirror: Option<Vec2>,
+    ) -> Result<Vec<GradientPoint>, SolverError> {
         let mut by_tile: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
         for (q, &p) in points.iter().enumerate() {
             let t = self.layout.tile_of(p).ok_or(SolverError::OutsideDomain(p))?;
@@ -383,6 +393,7 @@ impl<'a> TiledSolver<'a> {
                             key,
                             &map,
                             Some(&local),
+                            mirror,
                         )?;
                         if row.truncated > 0 {
                             return Err(SolverError::Truncated { count: row.truncated, what: "gradient points" });
@@ -410,6 +421,7 @@ impl<'a> TiledSolver<'a> {
                                 walk_std_error: walk,
                                 interface_std_error: iface,
                                 radius: row.radius,
+                                mirrored: row.mirrored,
                             },
                         ))
                     })

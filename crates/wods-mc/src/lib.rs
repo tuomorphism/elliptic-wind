@@ -48,7 +48,7 @@ mod transition;
 mod walk;
 
 pub use estimate::{estimate_point, estimate_points, Estimate};
-pub use gradient::{estimate_gradient, estimate_gradient_row, GradientEstimate, GradientRow};
+pub use gradient::{estimate_gradient, estimate_gradient_row, mirror_ball_at, GradientEstimate, GradientRow};
 pub use rng::{walk_rng, StreamKey};
 pub use transition::{estimate_transition, ExitContribution, ExitMap, TransitionRow, MAX_STENCIL};
 pub use walk::{

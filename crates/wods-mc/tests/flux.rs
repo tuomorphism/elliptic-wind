@@ -62,8 +62,8 @@ fn cylinder_disturbance() {
         eprintln!("ψ at {x}: err {:+.1e} σ {:.1e} | φ σ {:.1e}", d.mean - psi(x), d.std_error, f.std_error);
         assert!((d.mean - psi(x)).abs() < 4.0 * d.std_error + 3e-3, "ψ at {x}");
 
-        let gd = estimate_gradient(&dist, &cfg, x, 10_000, 1e-3, key(i as u64)).unwrap();
-        let gf = estimate_gradient(&full, &cfg, x, 10_000, 1e-3, key(i as u64)).unwrap();
+        let gd = estimate_gradient(&dist, &cfg, x, 10_000, 1e-3, key(i as u64), None).unwrap();
+        let gf = estimate_gradient(&full, &cfg, x, 10_000, 1e-3, key(i as u64), None).unwrap();
         let v = u_inf + gd.mean;
         let err = v - vel(x);
         eprintln!(
