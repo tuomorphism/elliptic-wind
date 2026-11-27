@@ -40,6 +40,7 @@ use std::collections::HashMap;
 use wods_geom::{Boundary, Polygon, Vec2};
 use wods_mc::{ExitContribution, ExitMap, ScalarField, MAX_STENCIL};
 
+use crate::cache::{polygon_hash, StableHasher};
 use crate::SolverError;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +129,7 @@ pub struct Layout {
     pub edges: Vec<GridEdge>,
     pub nodes: Vec<Node>,
     obstacles: Vec<Polygon>,
+    obstacle_hashes: Vec<u64>,
     vertex_node: HashMap<(usize, usize), u32>,
 }
 
@@ -164,6 +166,7 @@ impl Layout {
             edges: Vec::new(),
             nodes: Vec::new(),
             obstacles: obstacles.to_vec(),
+            obstacle_hashes: obstacles.iter().map(polygon_hash).collect(),
             vertex_node: HashMap::new(),
         };
         // Vertex nodes first, row-major, so their ids are stable and small.
@@ -299,74 +302,141 @@ impl Layout {
         spans
     }
 
-    /// Domain for a block of tiles `[i0, i1) × [j0, j1)` (clamped to the grid).
-    pub fn block_domain(&self, kind: DomainKind, i0: usize, i1: usize, j0: usize, j1: usize) -> Result<Domain, SolverError> {
+    /// Tile block `[i0, i1, j0, j1]` of a domain.
+    pub fn block_of(&self, kind: DomainKind) -> [usize; 4] {
+        match kind {
+            DomainKind::CoEdge(e) => {
+                let ((i, j), _) = self.edge_vertices(e);
+                if e < self.h_count() { [i, i + 1, j - 1, j + 1] } else { [i - 1, i + 1, j, j + 1] }
+            }
+            DomainKind::CoVertex(i, j) => [i - 1, i + 1, j - 1, j + 1],
+            DomainKind::Tile(i, j) => [i, i + 1, j, j + 1],
+        }
+    }
+
+    /// Domain whose walks give the equation for unknown `node`.
+    pub fn domain_kind_of(&self, node: u32) -> DomainKind {
+        match self.nodes[node as usize].owner {
+            NodeOwner::Edge(e) => DomainKind::CoEdge(e),
+            NodeOwner::Vertex(i, j) => DomainKind::CoVertex(i, j),
+        }
+    }
+
+    /// Outline edges of a block, counter-clockwise from its lower-left corner.
+    pub fn block_edges(&self, [i0, i1, j0, j1]: [usize; 4]) -> Vec<usize> {
         let mut edges = Vec::new();
-        for i in i0..i1 {
-            edges.push(self.h_edge(i, j0));
-        }
-        for j in j0..j1 {
-            edges.push(self.v_edge(i1, j));
-        }
-        for i in (i0..i1).rev() {
-            edges.push(self.h_edge(i, j1));
-        }
-        for j in (j0..j1).rev() {
-            edges.push(self.v_edge(i0, j));
-        }
-        let dirichlet: Vec<_> = edges
-            .iter()
-            .map(|&e| wods_geom::Polyline::new(vec![self.edges[e].a, self.edges[e].b], false))
-            .collect::<Result<_, _>>()?;
+        edges.extend((i0..i1).map(|i| self.h_edge(i, j0)));
+        edges.extend((j0..j1).map(|j| self.v_edge(i1, j)));
+        edges.extend((i0..i1).rev().map(|i| self.h_edge(i, j1)));
+        edges.extend((j0..j1).rev().map(|j| self.v_edge(i0, j)));
+        edges
+    }
+
+    /// Obstacles whose bounding box touches the block (closed test), in
+    /// canonical order by polygon hash.
+    pub fn block_obstacles(&self, [i0, i1, j0, j1]: [usize; 4]) -> Vec<(u64, &Polygon)> {
         let (lo, hi) = (self.vertex(i0, j0), self.vertex(i1, j1));
-        let neumann: Vec<_> = self
+        let mut v: Vec<_> = self
             .obstacles
             .iter()
-            .filter(|o| {
+            .zip(&self.obstacle_hashes)
+            .filter(|(o, _)| {
                 let (olo, ohi) = o.bounds();
                 olo.x <= hi.x && olo.y <= hi.y && ohi.x >= lo.x && ohi.y >= lo.y
             })
-            .map(|o| o.as_polyline().clone())
+            .map(|(o, &h)| (h, o))
             .collect();
-        let boundary = Boundary::new(&dirichlet, &neumann)?;
+        v.sort_by_key(|&(h, _)| h);
+        v
+    }
+
+    /// Local unknowns of a block in their canonical order: edges in outline
+    /// order, spans and nodes in increasing `t`, first occurrence wins.
+    pub fn block_unknowns(&self, edges: &[usize]) -> Vec<u32> {
+        let mut seen = std::collections::HashSet::new();
         let mut unknowns = Vec::new();
-        let mut global_to_local = HashMap::new();
-        for &e in &edges {
+        for &e in edges {
             if let EdgeKind::Interface(spans) = &self.edges[e].kind {
-                for s in spans {
-                    for &(_, r) in &s.nodes {
-                        if let NodeRef::Unknown(id) = r {
-                            global_to_local.entry(id).or_insert_with(|| {
-                                unknowns.push(id);
-                                (unknowns.len() - 1) as u32
-                            });
-                        }
+                for &(_, r) in spans.iter().flat_map(|s| &s.nodes) {
+                    if let NodeRef::Unknown(id) = r
+                        && seen.insert(id)
+                    {
+                        unknowns.push(id);
                     }
                 }
             }
         }
-        Ok(Domain { kind, tiles: [i0, i1, j0, j1], boundary, edges, unknowns, global_to_local })
+        unknowns
+    }
+
+    /// Stable hash of everything a domain's walks and exit map depend on,
+    /// apart from solver settings (see [`crate::cache`]). Independent of
+    /// global node numbering and of obstacle order in the scene.
+    pub fn domain_signature(&self, kind: DomainKind, starts: &[u32]) -> u64 {
+        let block = self.block_of(kind);
+        let mut h = StableHasher::default();
+        h.u64(match kind {
+            DomainKind::CoEdge(_) => 1,
+            DomainKind::CoVertex(..) => 2,
+            DomainKind::Tile(..) => 3,
+        });
+        for b in block {
+            h.u64(b as u64);
+        }
+        h.vec2(self.vertex(block[0], block[2])).vec2(self.vertex(block[1], block[3]));
+        let obstacles = self.block_obstacles(block);
+        h.u64(obstacles.len() as u64);
+        for (oh, _) in obstacles {
+            h.u64(oh);
+        }
+        for e in self.block_edges(block) {
+            h.u64(0xED6E);
+            if let EdgeKind::Interface(spans) = &self.edges[e].kind {
+                for s in spans {
+                    h.u64(0x5BA9);
+                    for &(t, r) in &s.nodes {
+                        h.f64(t);
+                        match r {
+                            NodeRef::Unknown(id) => h.u64(1).vec2(self.nodes[id as usize].pos),
+                            NodeRef::Known(v) => h.u64(2).f64(v),
+                        };
+                    }
+                }
+            }
+        }
+        h.u64(starts.len() as u64);
+        for &id in starts {
+            h.vec2(self.nodes[id as usize].pos);
+        }
+        h.finish()
+    }
+
+    /// Build the walkable domain (absorbing outline + reflecting obstacles).
+    pub fn domain(&self, kind: DomainKind) -> Result<Domain, SolverError> {
+        let block = self.block_of(kind);
+        let edges = self.block_edges(block);
+        let dirichlet: Vec<_> = edges
+            .iter()
+            .map(|&e| wods_geom::Polyline::new(vec![self.edges[e].a, self.edges[e].b], false))
+            .collect::<Result<_, _>>()?;
+        let neumann: Vec<_> = self.block_obstacles(block).into_iter().map(|(_, o)| o.as_polyline().clone()).collect();
+        let boundary = Boundary::new(&dirichlet, &neumann)?;
+        let unknowns = self.block_unknowns(&edges);
+        let global_to_local = unknowns.iter().enumerate().map(|(l, &g)| (g, l as u32)).collect();
+        Ok(Domain { kind, tiles: block, boundary, edges, unknowns, global_to_local })
     }
 
     /// Domain whose walks give the equation for unknown `node`.
     pub fn node_domain(&self, node: u32) -> Result<Domain, SolverError> {
-        match self.nodes[node as usize].owner {
-            NodeOwner::Edge(e) => self.co_edge_domain(e),
-            NodeOwner::Vertex(i, j) => self.block_domain(DomainKind::CoVertex(i, j), i - 1, i + 1, j - 1, j + 1),
-        }
+        self.domain(self.domain_kind_of(node))
     }
 
     pub fn co_edge_domain(&self, e: usize) -> Result<Domain, SolverError> {
-        let ((i, j), _) = self.edge_vertices(e);
-        if e < self.h_count() {
-            self.block_domain(DomainKind::CoEdge(e), i, i + 1, j - 1, j + 1)
-        } else {
-            self.block_domain(DomainKind::CoEdge(e), i - 1, i + 1, j, j + 1)
-        }
+        self.domain(DomainKind::CoEdge(e))
     }
 
     pub fn tile_domain(&self, i: usize, j: usize) -> Result<Domain, SolverError> {
-        self.block_domain(DomainKind::Tile(i, j), i, i + 1, j, j + 1)
+        self.domain(DomainKind::Tile(i, j))
     }
 
     /// Tile containing `p` (points on shared edges go to the higher index).

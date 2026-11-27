@@ -69,7 +69,7 @@ struct Def<'a> {
 
 fn run(def: Def<'_>, grid: usize, field_samples: u64, seed: u64) -> Result<TiledScene> {
     let scale = (def.max - def.min).length();
-    let scene = Scene { min: def.min, max: def.max, obstacles: &def.obstacles, dirichlet: def.dirichlet, source: def.source };
+    let scene = Scene { min: def.min, max: def.max, obstacles: &def.obstacles, dirichlet: def.dirichlet, source: def.source, data_version: 0 };
     let cfg = SolverConfig {
         layout: LayoutConfig { nx: def.tiles, ny: def.tiles, node_spacing: def.spacing, wall_offset: 1e-6 * scale },
         walk: WalkConfig::for_scale(scale),

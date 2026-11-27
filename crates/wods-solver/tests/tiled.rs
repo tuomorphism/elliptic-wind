@@ -49,7 +49,7 @@ fn check_points(s: &TiledSolver, pts: &[Vec2], exact: ScalarField, delta: f64, w
 fn linear_solution_is_reproduced() {
     // Linear u: interpolation is exact, so only Monte Carlo error remains.
     let u = |p: Vec2| 1.0 + 2.0 * p.x - 3.0 * p.y;
-    let scene = Scene { min: Vec2::ZERO, max: Vec2::ONE, obstacles: &[], dirichlet: &u, source: None };
+    let scene = Scene { min: Vec2::ZERO, max: Vec2::ONE, obstacles: &[], dirichlet: &u, source: None, data_version: 0 };
     let s = TiledSolver::solve(scene, config(3, 0.05, 2f64.sqrt(), 256)).unwrap();
     check_nodes(&s, &u, 1e-3, "linear");
     check_points(&s, &[Vec2::new(0.2, 0.7), Vec2::new(0.5, 0.5), Vec2::new(0.9, 0.1)], &u, 1e-3, "linear");
@@ -58,7 +58,7 @@ fn linear_solution_is_reproduced() {
 #[test]
 fn laplace_matches_exact() {
     let u = |p: Vec2| p.x * p.x - p.y * p.y + 0.5 * p.x * p.y + (-PI * p.x).exp() * (PI * p.y).cos();
-    let scene = Scene { min: Vec2::ZERO, max: Vec2::ONE, obstacles: &[], dirichlet: &u, source: None };
+    let scene = Scene { min: Vec2::ZERO, max: Vec2::ONE, obstacles: &[], dirichlet: &u, source: None, data_version: 0 };
     let s = TiledSolver::solve(scene, config(4, 0.25 / 8.0, 2f64.sqrt(), 256)).unwrap();
     check_nodes(&s, &u, 2e-3, "laplace");
     check_points(&s, &[Vec2::new(0.3, 0.4), Vec2::new(0.5, 0.5), Vec2::new(0.05, 0.9)], &u, 2e-3, "laplace");
@@ -69,7 +69,7 @@ fn poisson_matches_exact() {
     let u = |p: Vec2| (PI * p.x).sin() * (PI * p.y).sin();
     let f = move |p: Vec2| 2.0 * PI * PI * u(p);
     let g = |_: Vec2| 0.0;
-    let scene = Scene { min: Vec2::ZERO, max: Vec2::ONE, obstacles: &[], dirichlet: &g, source: Some(&f) };
+    let scene = Scene { min: Vec2::ZERO, max: Vec2::ONE, obstacles: &[], dirichlet: &g, source: Some(&f), data_version: 0 };
     let s = TiledSolver::solve(scene, config(3, 1.0 / 24.0, 2f64.sqrt(), 256)).unwrap();
     check_nodes(&s, &u, 3e-3, "poisson");
     check_points(&s, &[Vec2::new(0.3, 0.6), Vec2::new(0.5, 0.5), Vec2::new(0.8, 0.15)], &u, 3e-3, "poisson");
@@ -84,7 +84,7 @@ fn cylinder_tiled_matches_exact_and_untiled() {
     let phi = |p: Vec2| p.x * (1.0 + A * A / p.length_squared());
     let disk = Polygon::regular(Vec2::ZERO, A, 128).unwrap();
     let obstacles = [disk.clone()];
-    let scene = Scene { min: Vec2::splat(-2.0), max: Vec2::splat(2.0), obstacles: &obstacles, dirichlet: &phi, source: None };
+    let scene = Scene { min: Vec2::splat(-2.0), max: Vec2::splat(2.0), obstacles: &obstacles, dirichlet: &phi, source: None, data_version: 0 };
     let scale = 32f64.sqrt();
     let s = TiledSolver::solve(scene, config(4, 1.0 / 16.0, scale, 256)).unwrap();
     check_nodes(&s, &phi, 5e-3, "cylinder");

@@ -15,12 +15,16 @@
 //! the nonlinear effect of noise in `P` on the solve, which a per-row variance
 //! would miss. Query points add the walk variance of the final tile walk.
 //!
-//! # Determinism
-//! Row `i` uses `StreamKey { run_seed, tile_id: ROW_STREAM, query_id: i }`;
-//! query `q` uses `tile_id: EVAL_STREAM`. (Geometry-derived keys arrive with
-//! operator caching.)
+//! # Determinism and caching
+//! Every walk stream is keyed by its domain's signature (a stable hash of the
+//! local geometry, boundary data version and settings) and its start position,
+//! never by global node ids or query order. Rows are cached per domain in an
+//! [`OperatorCache`]; see [`cache`] for what invalidates an entry.
 
+pub mod cache;
 mod layout;
+
+pub use cache::{DomainOperator, OperatorCache, StableHasher};
 
 pub use layout::{
     Domain, DomainExitMap, DomainKind, EdgeKind, GridEdge, Layout, LayoutConfig, Node, NodeOwner, NodeRef, Span,
@@ -28,13 +32,12 @@ pub use layout::{
 
 use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
+use std::{collections::HashMap, sync::Arc, time::Instant};
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use wods_geom::{GeomError, Polygon, Vec2};
-use wods_mc::{estimate_transition, McError, ScalarField, StreamKey, TransitionRow, WalkConfig};
-
-const ROW_STREAM: u64 = 0x5EED_0001;
-const EVAL_STREAM: u64 = 0x5EED_0002;
+use wods_mc::{estimate_transition, McError, ScalarField, StreamKey, WalkConfig};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SolverError {
@@ -65,6 +68,9 @@ pub struct Scene<'a> {
     pub obstacles: &'a [Polygon],
     pub dirichlet: ScalarField<'a>,
     pub source: Option<ScalarField<'a>>,
+    /// Identifies the functions `g` and `f`, which cannot be hashed. Change it
+    /// whenever either function changes, or cached operators become stale.
+    pub data_version: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,74 +104,165 @@ pub struct PointEstimate {
     pub interface_std_error: f64,
 }
 
+/// What a solve recomputed and what it took from the cache.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SolveReport {
+    pub domains: usize,
+    /// Domains whose rows were computed in this solve, in node order.
+    #[serde(skip)]
+    pub computed: Vec<DomainKind>,
+    pub reused: usize,
+    pub rows_computed: usize,
+    pub rows_reused: usize,
+    pub walk_seconds: f64,
+    pub solve_seconds: f64,
+}
+
 pub struct TiledSolver<'a> {
     pub scene: Scene<'a>,
     pub config: SolverConfig,
     pub layout: Layout,
     pub solution: InterfaceSolution,
+    pub report: SolveReport,
+    settings: u64,
+}
+
+/// Hash of every setting that changes rows without changing geometry.
+fn settings_hash(scene: &Scene<'_>, c: &SolverConfig) -> u64 {
+    let mut h = StableHasher::default();
+    let w = &c.walk;
+    h.f64(w.epsilon).f64(w.min_star_radius).u64(u64::from(w.max_steps)).f64(w.ray_offset).f64(w.silhouette_tol);
+    h.u64(c.samples_per_replicate).u64(u64::from(c.replicates)).u64(c.run_seed);
+    h.f64(c.layout.node_spacing).f64(c.layout.wall_offset).u64(c.layout.nx as u64).u64(c.layout.ny as u64);
+    h.u64(scene.data_version).u64(u64::from(scene.source.is_some()));
+    h.finish()
+}
+
+fn combine(settings: u64, signature: u64) -> u64 {
+    StableHasher::default().u64(settings).u64(signature).finish()
+}
+
+fn position_key(p: Vec2) -> u64 {
+    StableHasher::default().vec2(p).finish()
 }
 
 impl<'a> TiledSolver<'a> {
-    /// Build the layout, estimate every transition row and solve the interface system.
+    /// Build the layout, estimate every transition row and solve the interface
+    /// system, with a fresh cache.
     pub fn solve(scene: Scene<'a>, config: SolverConfig) -> Result<Self, SolverError> {
+        Self::solve_cached(scene, config, &mut OperatorCache::new())
+    }
+
+    /// As [`TiledSolver::solve`], reusing every local operator in `cache` whose
+    /// signature is unchanged and inserting the ones it computes.
+    pub fn solve_cached(scene: Scene<'a>, config: SolverConfig, cache: &mut OperatorCache) -> Result<Self, SolverError> {
         config.walk.validate()?;
         if config.replicates < 2 {
             return Err(SolverError::InvalidConfig("need at least 2 replicates for an error estimate"));
         }
+        let t0 = Instant::now();
         let layout = Layout::new(scene.min, scene.max, scene.obstacles, scene.dirichlet, &config.layout)?;
+        let settings = settings_hash(&scene, &config);
         let n = layout.nodes.len();
 
-        // Rows grouped by domain: each co-edge domain serves all nodes of its edge.
-        let mut by_domain: Vec<(DomainKind, Vec<u32>)> = Vec::new();
-        for (id, node) in layout.nodes.iter().enumerate() {
-            let kind = match node.owner {
-                NodeOwner::Edge(e) => DomainKind::CoEdge(e),
-                NodeOwner::Vertex(i, j) => DomainKind::CoVertex(i, j),
-            };
-            match by_domain.last_mut() {
-                Some((k, ids)) if *k == kind => ids.push(id as u32),
-                _ => by_domain.push((kind, vec![id as u32])),
+        // Nodes grouped by the domain that gives their equations (consecutive by construction).
+        let mut groups: Vec<(DomainKind, Vec<u32>)> = Vec::new();
+        for id in 0..n as u32 {
+            let kind = layout.domain_kind_of(id);
+            match groups.last_mut() {
+                Some((k, ids)) if *k == kind => ids.push(id),
+                _ => groups.push((kind, vec![id])),
             }
         }
-        let rows: Vec<(u32, Vec<u32>, Vec<TransitionRow>)> = by_domain
+        let signatures: Vec<u64> =
+            groups.iter().map(|(k, ids)| combine(settings, layout.domain_signature(*k, ids))).collect();
+
+        cache.begin_solve();
+        let cached: Vec<Option<Arc<DomainOperator>>> = signatures.iter().map(|&s| cache.get(s)).collect();
+        let fresh: Vec<Option<Arc<DomainOperator>>> = groups
             .par_iter()
-            .map(|(_, ids)| -> Result<Vec<_>, SolverError> {
-                let domain = layout.node_domain(ids[0])?;
+            .zip(&signatures)
+            .zip(&cached)
+            .map(|(((kind, ids), &sig), hit)| -> Result<_, SolverError> {
+                if hit.is_some() {
+                    return Ok(None);
+                }
+                let domain = layout.domain(*kind)?;
                 let map = DomainExitMap { layout: &layout, domain: &domain, dirichlet: scene.dirichlet };
-                ids.par_iter()
+                let rows = ids
+                    .par_iter()
                     .map(|&id| {
-                        let key = StreamKey { run_seed: config.run_seed, tile_id: ROW_STREAM, query_id: u64::from(id) };
-                        let reps = estimate_transition(
+                        let pos = layout.nodes[id as usize].pos;
+                        let key = StreamKey { run_seed: config.run_seed, tile_id: sig, query_id: position_key(pos) };
+                        estimate_transition(
                             &domain.boundary,
                             scene.source,
                             &config.walk,
-                            layout.nodes[id as usize].pos,
+                            pos,
                             config.samples_per_replicate,
                             config.replicates,
                             key,
                             &map,
                             None,
-                        )?;
-                        Ok((id, domain.unknowns.clone(), reps))
+                        )
                     })
-                    .collect()
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Some(Arc::new(DomainOperator { rows })))
             })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect();
+            .collect::<Result<_, _>>()?;
 
-        let truncated: u64 = rows.iter().flat_map(|(_, _, r)| r).map(|r| r.truncated).sum();
+        let mut report = SolveReport { domains: groups.len(), ..Default::default() };
+        let mut ops = Vec::with_capacity(groups.len());
+        for (((kind, ids), &sig), (hit, new)) in groups.iter().zip(&signatures).zip(cached.into_iter().zip(fresh)) {
+            let op = match (hit, new) {
+                (Some(op), _) => {
+                    report.reused += 1;
+                    report.rows_reused += ids.len();
+                    op
+                }
+                (None, Some(op)) => {
+                    report.computed.push(*kind);
+                    report.rows_computed += ids.len();
+                    cache.insert(sig, op.clone());
+                    op
+                }
+                (None, None) => unreachable!("every domain is either cached or computed"),
+            };
+            if op.rows.len() != ids.len() {
+                return Err(SolverError::InvalidConfig("cached operator does not match its domain (hash collision?)"));
+            }
+            ops.push(op);
+        }
+        report.walk_seconds = t0.elapsed().as_secs_f64();
+
+        // Flatten to (global row, local→global map, replicate rows).
+        let t1 = Instant::now();
+        let locals: Vec<Vec<u32>> = groups
+            .iter()
+            .map(|(k, _)| layout.block_unknowns(&layout.block_edges(layout.block_of(*k))))
+            .collect();
+        let rows: Vec<(u32, &[u32], &[wods_mc::TransitionRow])> = groups
+            .iter()
+            .zip(&ops)
+            .zip(&locals)
+            .flat_map(|(((_, ids), op), loc)| ids.iter().zip(&op.rows).map(move |(&id, reps)| (id, loc.as_slice(), reps.as_slice())))
+            .collect();
+        for (_, loc, reps) in &rows {
+            if reps.iter().any(|r| r.weights.len() != loc.len()) {
+                return Err(SolverError::InvalidConfig("cached row width does not match its domain (hash collision?)"));
+            }
+        }
+        let truncated: u64 = rows.iter().flat_map(|(_, _, r)| r.iter()).map(|r| r.truncated).sum();
         if truncated > 0 {
             return Err(SolverError::Truncated { count: truncated, what: "interface rows" });
         }
-        let mean_steps = rows.iter().flat_map(|(_, _, r)| r).map(|r| r.mean_steps).sum::<f64>()
+        let mean_steps = rows.iter().flat_map(|(_, _, r)| r.iter()).map(|r| r.mean_steps).sum::<f64>()
             / (rows.len() * config.replicates as usize).max(1) as f64;
 
         let r = config.replicates as usize;
         let replicate_values: Vec<Vec<f64>> = (0..r)
             .into_par_iter()
-            .map(|k| solve_system(n, rows.iter().map(|(i, u, reps)| (*i, u.as_slice(), &reps[k].weights[..], reps[k].constant))))
+            .map(|k| solve_system(n, rows.iter().map(|&(i, u, reps)| (i, u, &reps[k].weights[..], reps[k].constant))))
             .collect::<Result<_, _>>()?;
         let pooled: Vec<(Vec<f64>, f64)> = rows
             .iter()
@@ -174,7 +271,7 @@ impl<'a> TiledSolver<'a> {
                 (w, reps.iter().map(|x| x.constant).sum::<f64>() / r as f64)
             })
             .collect();
-        let values = solve_system(n, rows.iter().zip(&pooled).map(|((i, u, _), (w, c))| (*i, u.as_slice(), &w[..], *c)))?;
+        let values = solve_system(n, rows.iter().zip(&pooled).map(|(&(i, u, _), (w, c))| (i, u, &w[..], *c)))?;
         let std_error = (0..n)
             .map(|i| {
                 let m = replicate_values.iter().map(|v| v[i]).sum::<f64>() / r as f64;
@@ -182,6 +279,7 @@ impl<'a> TiledSolver<'a> {
                 (var / r as f64).sqrt()
             })
             .collect();
+        report.solve_seconds = t1.elapsed().as_secs_f64();
         let solution = InterfaceSolution {
             positions: layout.nodes.iter().map(|nd| [nd.pos.x, nd.pos.y]).collect(),
             values,
@@ -189,60 +287,72 @@ impl<'a> TiledSolver<'a> {
             replicate_values,
             mean_steps,
         };
-        Ok(Self { scene, config, layout, solution })
+        Ok(Self { scene, config, layout, solution, report, settings })
     }
 
     /// Estimate `u` at each query point with `samples` walks in its tile.
+    /// Each point's stream is keyed by its tile's signature and its position,
+    /// so results do not depend on query order or batching.
     pub fn evaluate(&self, points: &[Vec2], samples: u64) -> Result<Vec<PointEstimate>, SolverError> {
-        let r = self.solution.replicate_values.len();
-        points
+        let mut by_tile: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (q, &p) in points.iter().enumerate() {
+            let t = self.layout.tile_of(p).ok_or(SolverError::OutsideDomain(p))?;
+            if self.layout.in_obstacle(p) {
+                return Err(SolverError::OutsideDomain(p));
+            }
+            by_tile.entry(t).or_default().push(q);
+        }
+        let mut tiles: Vec<_> = by_tile.into_iter().collect();
+        tiles.sort_unstable_by_key(|(t, _)| *t);
+        let mut out = vec![None; points.len()];
+        let results: Vec<Vec<(usize, PointEstimate)>> = tiles
             .par_iter()
-            .enumerate()
-            .map(|(q, &p)| {
-                let (i, j) = self.layout.tile_of(p).ok_or(SolverError::OutsideDomain(p))?;
-                if self.layout.in_obstacle(p) {
-                    return Err(SolverError::OutsideDomain(p));
-                }
-                let domain = self.layout.tile_domain(i, j)?;
+            .map(|((i, j), qs)| -> Result<_, SolverError> {
+                let (i, j) = (*i, *j);
+                let kind = DomainKind::Tile(i, j);
+                let domain = self.layout.domain(kind)?;
+                let sig = combine(self.settings, self.layout.domain_signature(kind, &[]));
                 let map = DomainExitMap { layout: &self.layout, domain: &domain, dirichlet: self.scene.dirichlet };
                 let local: Vec<f64> = domain.unknowns.iter().map(|&g| self.solution.values[g as usize]).collect();
-                let key = StreamKey { run_seed: self.config.run_seed, tile_id: EVAL_STREAM, query_id: q as u64 };
-                let row = estimate_transition(
-                    &domain.boundary,
-                    self.scene.source,
-                    &self.config.walk,
-                    p,
-                    samples,
-                    1,
-                    key,
-                    &map,
-                    Some(&local),
-                )?
-                .pop()
-                .expect("one replicate requested");
-                if row.truncated > 0 {
-                    return Err(SolverError::Truncated { count: row.truncated, what: "query points" });
-                }
-                let (mean, var) = row.value_stats.expect("values were supplied");
-                // Interface uncertainty: replicate spread of Σ_l P_l u_l.
-                let proj: Vec<f64> = self
-                    .solution
-                    .replicate_values
-                    .iter()
-                    .map(|v| domain.unknowns.iter().zip(&row.weights).map(|(&g, w)| w * v[g as usize]).sum())
-                    .collect();
-                let m = proj.iter().sum::<f64>() / r as f64;
-                let iface_var = proj.iter().map(|x| (x - m).powi(2)).sum::<f64>() / ((r - 1) * r) as f64;
-                let walk_se = (var / samples as f64).sqrt();
-                let iface_se = iface_var.sqrt();
-                Ok(PointEstimate {
-                    mean,
-                    std_error: walk_se.hypot(iface_se),
-                    walk_std_error: walk_se,
-                    interface_std_error: iface_se,
-                })
+                qs.par_iter().map(|&q| Ok((q, self.evaluate_one(&domain, &map, &local, sig, points[q], samples)?))).collect()
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        for (q, e) in results.into_iter().flatten() {
+            out[q] = Some(e);
+        }
+        Ok(out.into_iter().map(|e| e.expect("every query belongs to one tile")).collect())
+    }
+
+    fn evaluate_one(
+        &self,
+        domain: &Domain,
+        map: &DomainExitMap<'_>,
+        local: &[f64],
+        sig: u64,
+        p: Vec2,
+        samples: u64,
+    ) -> Result<PointEstimate, SolverError> {
+        let r = self.solution.replicate_values.len();
+        let key = StreamKey { run_seed: self.config.run_seed, tile_id: sig ^ 0xE7A1, query_id: position_key(p) };
+        let row = estimate_transition(&domain.boundary, self.scene.source, &self.config.walk, p, samples, 1, key, map, Some(local))?
+            .pop()
+            .expect("one replicate requested");
+        if row.truncated > 0 {
+            return Err(SolverError::Truncated { count: row.truncated, what: "query points" });
+        }
+        let (mean, var) = row.value_stats.expect("values were supplied");
+        // Interface uncertainty: replicate spread of Σ_l P_l u_l.
+        let proj: Vec<f64> = self
+            .solution
+            .replicate_values
+            .iter()
+            .map(|v| domain.unknowns.iter().zip(&row.weights).map(|(&g, w)| w * v[g as usize]).sum())
+            .collect();
+        let m = proj.iter().sum::<f64>() / r as f64;
+        let iface_var = proj.iter().map(|x| (x - m).powi(2)).sum::<f64>() / ((r - 1) * r) as f64;
+        let walk_se = (var / samples as f64).sqrt();
+        let iface_se = iface_var.sqrt();
+        Ok(PointEstimate { mean, std_error: walk_se.hypot(iface_se), walk_std_error: walk_se, interface_std_error: iface_se })
     }
 }
 
