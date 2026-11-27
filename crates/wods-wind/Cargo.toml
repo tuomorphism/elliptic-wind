@@ -1,7 +1,11 @@
 [package]
 name = "wods-wind"
+description = "Velocity-field post-processing for WoDS: streamlines and diagnostics"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 
 [dependencies]
+wods-geom.workspace = true
+serde.workspace = true
+thiserror.workspace = true

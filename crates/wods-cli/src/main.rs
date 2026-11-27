@@ -5,6 +5,7 @@
 //! estimate vs exact fields, per-point standard errors, convergence sweeps and
 //! traced walks. No unverified stages (tiling, gradients) are involved.
 
+mod streamlines;
 mod tiled;
 mod urban;
 
@@ -82,6 +83,21 @@ enum Cmd {
         /// Solve the full potential φ instead of the disturbance ψ = φ − U·x.
         #[arg(long)]
         direct: bool,
+    },
+    /// RK4 streamlines and flow checks on a field exported by `urban --out`.
+    Streamlines {
+        input: PathBuf,
+        #[arg(long, default_value = "out/streamlines.json")]
+        out: PathBuf,
+        /// Spacing of upwind-edge seeds (m).
+        #[arg(long, default_value_t = 12.0)]
+        seed_spacing: f64,
+        /// Spacing of the street seed lattice (m).
+        #[arg(long, default_value_t = 60.0)]
+        lattice: f64,
+        /// RK4 arc-length step (m).
+        #[arg(long, default_value_t = 1.0)]
+        step: f64,
     },
     /// Export a tiled WoDS solve: layout, interface nodes, local walks, tiled field.
     VizTiled {
@@ -360,6 +376,9 @@ fn main() -> Result<()> {
         }
         Cmd::Urban { path, tile, spacing, margin, samples, heading, seed, out, grid, pairs, direct } => {
             urban::run(&path, tile, spacing, margin, samples, heading, seed, !direct, out.as_deref().map(|o| (o, grid, pairs)))?;
+        }
+        Cmd::Streamlines { input, out, seed_spacing, lattice, step } => {
+            streamlines::run(&input, &out, seed_spacing, lattice, step)?;
         }
         Cmd::VizTiled { out, grid, samples, seed } => {
             let scenes = tiled::export(grid, samples, seed)?;
