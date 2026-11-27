@@ -12,10 +12,12 @@
 //! * Tolerances are absolute lengths supplied by the caller; [`Boundary::scale`]
 //!   gives a size to scale them by.
 //!
-//! Queries are brute force O(#segments) for now; a BVH/grid comes after the
-//! numerics are validated and benchmarked (SPEC §4, performance hygiene).
+//! Reflecting-boundary queries (nearest wall, silhouettes, rays, wall length
+//! in a disc) go through a static BVH built with each [`Boundary`]; absorbing
+//! queries scan linearly, since local domains have only a handful of edges.
 
 mod boundary;
+mod bvh;
 mod error;
 pub mod io;
 mod polyline;

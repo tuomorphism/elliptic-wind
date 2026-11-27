@@ -26,6 +26,7 @@
 //! Polylines that share an endpoint are not stitched; the shared vertex counts
 //! as two open ends (conservative: smaller stars, still correct).
 
+use crate::bvh::Bvh;
 use crate::{GeomError, Polyline, Segment, Vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,6 +64,10 @@ pub struct Boundary {
     neumann: Vec<Segment>,
     candidates: Vec<SilhouetteCandidate>,
     bounds: (Vec2, Vec2),
+    /// Over `neumann` segments: nearest point, first ray hit, disc overlap.
+    neumann_bvh: Bvh,
+    /// Over silhouette candidate vertices.
+    candidate_bvh: Bvh,
 }
 
 impl Boundary {
@@ -89,7 +94,11 @@ impl Boundary {
         let bounds = d.iter().chain(&n).fold((first, first), |(lo, hi), s| {
             (lo.min(s.a).min(s.b), hi.max(s.a).max(s.b))
         });
-        Ok(Self { dirichlet: d, neumann: n, candidates, bounds })
+        let seg_boxes: Vec<_> = n.iter().map(|s| (s.a.min(s.b), s.a.max(s.b))).collect();
+        let pt_boxes: Vec<_> = candidates.iter().map(|c| (c.p, c.p)).collect();
+        let neumann_bvh = Bvh::new(&seg_boxes);
+        let candidate_bvh = Bvh::new(&pt_boxes);
+        Ok(Self { dirichlet: d, neumann: n, candidates, bounds, neumann_bvh, candidate_bvh })
     }
 
     pub fn has_dirichlet(&self) -> bool {
@@ -121,20 +130,19 @@ impl Boundary {
 
     /// Nearest point on the reflecting boundary, or `None` if there is none.
     pub fn closest_neumann(&self, x: Vec2) -> Option<ClosestPoint> {
-        closest(&self.neumann, x)
+        let (dsq, i) = self.neumann_bvh.nearest(x, |i| (x - self.neumann[i as usize].closest_point(x)).length_squared())?;
+        Some(ClosestPoint { point: self.neumann[i as usize].closest_point(x), distance: dsq.sqrt(), segment: i as usize })
     }
 
     /// Distance from `x` to the nearest silhouette point of the reflecting
     /// boundary (`f64::INFINITY` if none). See module docs for `tol` and `inward`.
     pub fn silhouette_distance(&self, x: Vec2, tol: f64, inward: Option<Vec2>) -> f64 {
-        let mut best_sq = f64::INFINITY;
-        for c in &self.candidates {
-            let dsq = (x - c.p).length_squared();
-            if dsq < best_sq && is_silhouette(x, c, tol, inward) {
-                best_sq = dsq;
-            }
-        }
-        best_sq.sqrt()
+        self.candidate_bvh
+            .nearest(x, |i| {
+                let c = &self.candidates[i as usize];
+                if is_silhouette(x, c, tol, inward) { (x - c.p).length_squared() } else { f64::INFINITY }
+            })
+            .map_or(f64::INFINITY, |(dsq, _)| dsq.sqrt())
     }
 
     /// First reflecting-boundary hit of `o + t d` with `t ∈ (0, t_max]`,
@@ -145,18 +153,11 @@ impl Boundary {
     /// the adjacent wall can be arbitrarily close, and ignoring a near hit
     /// lets the walker pass through it into the obstacle.
     pub fn ray_neumann(&self, o: Vec2, d: Vec2, t_max: f64, skip: Option<usize>) -> Option<RayHit> {
-        let mut best: Option<(f64, usize)> = None;
-        for (i, s) in self.neumann.iter().enumerate() {
-            if skip == Some(i) {
-                continue;
-            }
-            let limit = best.map_or(t_max, |(t, _)| t);
-            // `limit` already shrinks to the best hit so far.
-            if let Some(t) = s.ray_intersect(o, d, 0.0, limit) {
-                best = Some((t, i));
-            }
-        }
+        let best = self.neumann_bvh.ray(o, d, t_max, |i, limit| {
+            if skip == Some(i as usize) { None } else { self.neumann[i as usize].ray_intersect(o, d, 0.0, limit) }
+        });
         best.map(|(t, i)| {
+            let i = i as usize;
             let n = self.neumann[i].left_normal();
             RayHit { t, point: o + t * d, normal: if n.dot(d) > 0.0 { -n } else { n }, segment: i }
         })
@@ -184,7 +185,14 @@ fn clip_to_disc(seg: &Segment, x: Vec2, r: f64) -> Option<(f64, f64)> {
 impl Boundary {
     /// Total length of reflecting boundary inside the disc `B(x, r)`.
     pub fn neumann_length_in_disc(&self, x: Vec2, r: f64) -> f64 {
-        self.neumann.iter().filter_map(|s| clip_to_disc(s, x, r).map(|(a, b)| (b - a) * s.length())).sum()
+        let mut total = 0.0;
+        self.neumann_bvh.for_each_in_disc(x, r, |i| {
+            let s = &self.neumann[i as usize];
+            if let Some((a, b)) = clip_to_disc(s, x, r) {
+                total += (b - a) * s.length();
+            }
+        });
+        total
     }
 
     /// Sample a point uniformly by arc length on the reflecting boundary inside
@@ -196,21 +204,30 @@ impl Boundary {
         if total <= 0.0 {
             return None;
         }
+        // Second pass in the same (deterministic) order as the first.
         let mut target = u * total;
+        let mut found: Option<(usize, f64)> = None;
         let mut last = None;
-        for s in &self.neumann {
+        self.neumann_bvh.for_each_in_disc(x, r, |i| {
+            if found.is_some() {
+                return;
+            }
+            let s = &self.neumann[i as usize];
             if let Some((a, b)) = clip_to_disc(s, x, r) {
                 let len = (b - a) * s.length();
-                last = Some((s, a, b));
+                last = Some((i as usize, b));
                 if target < len {
-                    let t = a + (b - a) * (target / len);
-                    return Some(NeumannSample { point: s.a + t * s.direction(), normal: s.left_normal(), total_length: total });
+                    found = Some((i as usize, a + (b - a) * (target / len)));
+                } else {
+                    target -= len;
                 }
-                target -= len;
             }
-        }
-        // Round-off pushed `target` past the end: use the last piece's end.
-        last.map(|(s, _, b)| NeumannSample { point: s.a + b * s.direction(), normal: s.left_normal(), total_length: total })
+        });
+        // Round-off can push `target` past the end: use the last piece's end.
+        found.or(last).map(|(i, t)| {
+            let s = &self.neumann[i];
+            NeumannSample { point: s.a + t * s.direction(), normal: s.left_normal(), total_length: total }
+        })
     }
 }
 
@@ -373,6 +390,52 @@ mod tests {
             assert!((s.point - want).length() < 1e-12, "{u}: {:?}", s.point);
             assert_eq!(s.normal, -Vec2::X); // CCW square: left normal of the right wall points inward
             assert!((s.total_length - 0.6).abs() < 1e-12);
+        }
+    }
+
+    /// The BVH-backed queries agree with linear scans on a cluttered scene.
+    #[test]
+    fn bvh_queries_match_linear_scans() {
+        use crate::Polygon;
+        let mut polys = Vec::new();
+        let mut seed = 12345u64;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for k in 0..60 {
+            let c = Vec2::new(10.0 * rnd(), 10.0 * rnd());
+            let p = if k % 3 == 0 {
+                Polygon::regular(c, 0.1 + 0.3 * rnd(), 5 + (k % 7)).unwrap()
+            } else {
+                Polygon::rectangle(c, c + Vec2::new(0.1 + 0.5 * rnd(), 0.1 + 0.5 * rnd())).unwrap()
+            };
+            polys.push(p.into_polyline());
+        }
+        let b = Boundary::new(&[], &polys).unwrap();
+        for _ in 0..2000 {
+            let x = Vec2::new(-1.0 + 12.0 * rnd(), -1.0 + 12.0 * rnd());
+            // Nearest wall.
+            let brute = closest(&b.neumann, x).unwrap();
+            assert_eq!(b.closest_neumann(x).unwrap().distance, brute.distance);
+            // Silhouette distance.
+            let mut sil = f64::INFINITY;
+            for c in &b.candidates {
+                if is_silhouette(x, c, 1e-12, None) {
+                    sil = sil.min((x - c.p).length());
+                }
+            }
+            assert_eq!(b.silhouette_distance(x, 1e-12, None), sil);
+            // First ray hit (every 8th ray axis-parallel, the NaN-prone case).
+            let d = if rnd() < 0.125 { [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y][(4.0 * rnd()) as usize] } else { Vec2::from_angle(std::f64::consts::TAU * rnd()) };
+            let t_max = 5.0 * rnd();
+            let brute_t = b.neumann.iter().filter_map(|s| s.ray_intersect(x, d, 0.0, t_max)).fold(f64::INFINITY, f64::min);
+            let got = b.ray_neumann(x, d, t_max, None).map_or(f64::INFINITY, |h| h.t);
+            assert_eq!(got, brute_t);
+            // Wall length inside a disc.
+            let r = 2.0 * rnd();
+            let brute_l: f64 = b.neumann.iter().filter_map(|s| clip_to_disc(s, x, r).map(|(a, c)| (c - a) * s.length())).sum();
+            assert!((b.neumann_length_in_disc(x, r) - brute_l).abs() <= 1e-12 * (1.0 + brute_l));
         }
     }
 
