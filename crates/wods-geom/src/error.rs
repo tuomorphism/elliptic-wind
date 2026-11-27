@@ -14,4 +14,8 @@ pub enum GeomError {
     EmptyBoundary,
     #[error("invalid parameter: {0}")]
     InvalidParameter(&'static str),
+    #[error("cannot read {path}: {message}")]
+    Io { path: String, message: String },
+    #[error("malformed {what}: {message}")]
+    Format { what: &'static str, message: String },
 }

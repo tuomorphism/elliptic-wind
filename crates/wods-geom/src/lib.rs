@@ -17,6 +17,7 @@
 
 mod boundary;
 mod error;
+pub mod io;
 mod polyline;
 mod segment;
 

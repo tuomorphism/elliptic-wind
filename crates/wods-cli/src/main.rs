@@ -38,6 +38,17 @@ enum Cmd {
         #[arg(long, default_value_t = 1)]
         seed: u64,
     },
+    /// Load building footprints, merge shared walls, report and export obstacles.
+    Footprints {
+        /// Shapefile path (`.shp`, `.dbf` or stem).
+        path: PathBuf,
+        #[arg(long, default_value_t = 0.5)]
+        merge_gap: f64,
+        #[arg(long, default_value_t = 0.05)]
+        simplify: f64,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Export a tiled WoDS solve: layout, interface nodes, local walks, tiled field.
     VizTiled {
         #[arg(long, default_value = "out/tiled.json")]
@@ -277,6 +288,41 @@ fn main() -> Result<()> {
             let bundle = Bundle { seed, epsilon_rel: 1e-4, scenes };
             fs::write(&out, serde_json::to_string(&bundle)?).with_context(|| format!("writing {}", out.display()))?;
             eprintln!("wrote {}", out.display());
+        }
+        Cmd::Footprints { path, merge_gap, simplify, out } => {
+            use wods_geom::io::{footprints, shapefile};
+            let data = shapefile::read_shapefile(&path)?;
+            if let Some(prj) = &data.projection {
+                eprintln!("projection: {}", prj.split('"').nth(1).unwrap_or("?"));
+            }
+            let cfg = footprints::PrepareConfig { merge_gap, simplify, ..Default::default() };
+            let p = footprints::prepare_obstacles(&data.footprints, &cfg)?;
+            let verts: usize = p.obstacles.iter().map(|o| o.vertices().len()).sum();
+            let (mut lo, mut hi) = p.obstacles[0].bounds();
+            for o in &p.obstacles {
+                let (a, b) = o.bounds();
+                lo = lo.min(a);
+                hi = hi.max(b);
+            }
+            let min_edge = p.obstacles.iter().flat_map(|o| o.segments().map(|s| s.length()).collect::<Vec<_>>()).fold(f64::INFINITY, f64::min);
+            let area: f64 = p.obstacles.iter().map(|o| o.signed_area()).sum();
+            eprintln!(
+                "{} footprints ({} holes) -> {} obstacles, {} vertices, {} courtyards filled, {} pieces < {} m² dropped ({:.3} m² total)",
+                p.input_footprints, p.input_holes, p.obstacles.len(), verts, p.holes_filled, p.dropped_small, cfg.min_area, p.dropped_area
+            );
+            eprintln!("footprint area {:.0} m² (union of inputs {:.0} m², {:+.1} m² closed)", area, p.input_area, area - p.input_area);
+            eprintln!("origin ({:.3}, {:.3}); local extent ({:.1}, {:.1})..({:.1}, {:.1}) m; shortest edge {:.3} m", p.origin.x, p.origin.y, lo.x, lo.y, hi.x, hi.y, min_edge);
+            if let Some(out) = out {
+                let polys: Vec<Vec<[f64; 2]>> = p.obstacles.iter().map(|o| o.vertices().iter().map(|v| [v.x, v.y]).collect()).collect();
+                let raw: Vec<Vec<[f64; 2]>> = data
+                    .footprints
+                    .iter()
+                    .flat_map(|f| f.rings.iter().map(|r| r.iter().map(|v| [v.x - p.origin.x, v.y - p.origin.y]).collect()))
+                    .collect();
+                let json = serde_json::json!({ "origin": [p.origin.x, p.origin.y], "obstacles": polys, "raw": raw });
+                fs::write(&out, serde_json::to_string(&json)?)?;
+                eprintln!("wrote {}", out.display());
+            }
         }
         Cmd::VizTiled { out, grid, samples, seed } => {
             let scenes = tiled::export(grid, samples, seed)?;

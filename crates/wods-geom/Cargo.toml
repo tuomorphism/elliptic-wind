@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 glam.workspace = true
 thiserror.workspace = true
+geo.workspace = true
