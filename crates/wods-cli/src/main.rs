@@ -5,6 +5,8 @@
 //! estimate vs exact fields, per-point standard errors, convergence sweeps and
 //! traced walks. No unverified stages (tiling, gradients) are involved.
 
+mod tiled;
+
 use std::{f64::consts::PI, fs, path::PathBuf, time::Instant};
 
 use anyhow::{Context, Result};
@@ -32,6 +34,18 @@ enum Cmd {
         grid: usize,
         /// Walks per grid point.
         #[arg(long, default_value_t = 256)]
+        samples: u64,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+    },
+    /// Export a tiled WoDS solve: layout, interface nodes, local walks, tiled field.
+    VizTiled {
+        #[arg(long, default_value = "out/tiled.json")]
+        out: PathBuf,
+        #[arg(long, default_value_t = 61)]
+        grid: usize,
+        /// Walks per field point (in its tile).
+        #[arg(long, default_value_t = 512)]
         samples: u64,
         #[arg(long, default_value_t = 1)]
         seed: u64,
@@ -262,6 +276,14 @@ fn main() -> Result<()> {
             }
             let bundle = Bundle { seed, epsilon_rel: 1e-4, scenes };
             fs::write(&out, serde_json::to_string(&bundle)?).with_context(|| format!("writing {}", out.display()))?;
+            eprintln!("wrote {}", out.display());
+        }
+        Cmd::VizTiled { out, grid, samples, seed } => {
+            let scenes = tiled::export(grid, samples, seed)?;
+            if let Some(dir) = out.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            fs::write(&out, serde_json::to_string(&scenes)?).with_context(|| format!("writing {}", out.display()))?;
             eprintln!("wrote {}", out.display());
         }
     }

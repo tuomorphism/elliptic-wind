@@ -16,6 +16,7 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 wods-geom = { path = "crates/wods-geom" }
 wods-mc = { path = "crates/wods-mc" }
+wods-solver = { path = "crates/wods-solver" }
 glam = "0.30"
 rand = "0.9"
 rand_xoshiro = "0.7"

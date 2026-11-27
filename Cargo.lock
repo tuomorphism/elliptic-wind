@@ -1399,6 +1399,7 @@ dependencies = [
  "serde_json",
  "wods-geom",
  "wods-mc",
+ "wods-solver",
 ]
 
 [[package]]
