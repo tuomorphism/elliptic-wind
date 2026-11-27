@@ -328,12 +328,14 @@ fn process_data(
             nnz += 1;
         }
     }
-    // One mirror-ball velocity sample next to a long wall near the centre.
+    // One mirror-ball velocity sample: the largest mirror gain (ball radius
+    // over wall distance) among street cells within 300 m of the centre.
+    let gain = |x: Vec2, g: &wods_solver::GradientPoint| g.radius / wall_distance(&prep.obstacles, x).max(1e-9);
     let mirror = pts
         .iter()
         .zip(v)
-        .filter(|(_, g)| g.mirrored && g.radius > 8.0)
-        .min_by(|a, b| (*a.0 - centre).length().total_cmp(&(*b.0 - centre).length()))
+        .filter(|(x, g)| g.mirrored && (**x - centre).length() < 300.0 && wall_distance(&prep.obstacles, **x) < 6.0)
+        .max_by(|a, b| gain(*a.0, a.1).total_cmp(&gain(*b.0, b.1)))
         .and_then(|(&x, g)| {
             let (i, j) = l.tile_of(x)?;
             let kind = DomainKind::Block([i.saturating_sub(1), (i + 2).min(l.nx), j.saturating_sub(1), (j + 2).min(l.ny)]);
