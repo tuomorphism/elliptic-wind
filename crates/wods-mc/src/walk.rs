@@ -12,9 +12,6 @@ pub struct WalkConfig {
     pub min_star_radius: f64,
     /// Walks still running after this many steps are truncated (and reported).
     pub max_steps: u32,
-    /// Rays from a walker sitting on a wall ignore hits with `t ≤ ray_offset`
-    /// (self-intersection guard). Rays from interior points use `t > 0`.
-    pub ray_offset: f64,
     /// Points closer than this to an edge line count as on it (silhouette test).
     pub silhouette_tol: f64,
 }
@@ -26,7 +23,6 @@ impl WalkConfig {
             epsilon: 1e-4 * scale,
             min_star_radius: 1e-4 * scale,
             max_steps: 10_000,
-            ray_offset: 1e-9 * scale,
             silhouette_tol: 1e-9 * scale,
         }
     }
@@ -39,11 +35,8 @@ impl WalkConfig {
         if !pos(self.min_star_radius) {
             return Err(McError::InvalidConfig("min_star_radius must be positive and finite"));
         }
-        if !pos(self.ray_offset) || !pos(self.silhouette_tol) {
-            return Err(McError::InvalidConfig("ray_offset and silhouette_tol must be positive"));
-        }
-        if self.ray_offset >= self.epsilon {
-            return Err(McError::InvalidConfig("ray_offset must be much smaller than epsilon"));
+        if !pos(self.silhouette_tol) {
+            return Err(McError::InvalidConfig("silhouette_tol must be positive"));
         }
         if self.max_steps == 0 {
             return Err(McError::InvalidConfig("max_steps must be at least 1"));
@@ -153,8 +146,8 @@ pub fn first_passage<R: Rng + ?Sized>(
 ) -> Exit {
     let b = boundary;
     let mut x = x0;
-    // Inward normal if the walker currently sits on Γ_N.
-    let mut on_neumann: Option<Vec2> = None;
+    // (inward normal, segment) if the walker currently sits on Γ_N.
+    let mut wall: Option<(Vec2, usize)> = None;
     let mut source_acc = 0.0;
     let closest = |x| b.closest_dirichlet(x).expect("walkable domain must have an absorbing boundary");
     let exit = |x, steps, terminated, source| {
@@ -170,31 +163,31 @@ pub fn first_passage<R: Rng + ?Sized>(
         let r = if b.neumann_segments().is_empty() {
             cd.distance
         } else {
-            let ds = b.silhouette_distance(x, cfg.silhouette_tol, on_neumann);
+            let ds = b.silhouette_distance(x, cfg.silhouette_tol, wall.map(|w| w.0));
             cd.distance.min(ds.max(cfg.min_star_radius))
         };
-        on_step(StepInfo { x, radius: r, on_neumann: on_neumann.is_some() });
-        // The self-intersection guard only applies on a wall; from an interior
-        // point, however close to a wall, every hit counts (else it would leak).
-        let t_min = if on_neumann.is_some() { cfg.ray_offset } else { 0.0 };
+        on_step(StepInfo { x, radius: r, on_neumann: wall.is_some() });
+        // Rays skip only the wall the walker stands on; every other hit
+        // counts however close (see `Boundary::ray_neumann`).
+        let (normal, skip) = (wall.map(|w| w.0), wall.map(|w| w.1));
 
         if let Some(f) = source {
-            let w = sample_direction(rng, on_neumann);
+            let w = sample_direction(rng, normal);
             let rho = r * (rng.random::<f64>() * rng.random::<f64>()).sqrt();
-            if b.ray_neumann(x, w, t_min, rho).is_none() {
+            if b.ray_neumann(x, w, rho, skip).is_none() {
                 source_acc += 0.25 * r * r * f(x + rho * w);
             }
         }
 
-        let v = sample_direction(rng, on_neumann);
-        match b.ray_neumann(x, v, t_min, r) {
+        let v = sample_direction(rng, normal);
+        match b.ray_neumann(x, v, r, skip) {
             Some(hit) => {
                 x = hit.point;
-                on_neumann = Some(hit.normal);
+                wall = Some((hit.normal, hit.segment));
             }
             None => {
                 x += r * v;
-                on_neumann = None;
+                wall = None;
             }
         }
     }

@@ -45,6 +45,8 @@ pub struct RayHit {
     /// Unit segment normal oriented against the ray (`normal · d < 0`), i.e.
     /// pointing back into the region the ray came from.
     pub normal: Vec2,
+    /// Index into [`Boundary::neumann_segments`].
+    pub segment: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -135,20 +137,28 @@ impl Boundary {
         best_sq.sqrt()
     }
 
-    /// First reflecting-boundary hit of `o + t d` with `t ∈ (t_min, t_max]`.
-    /// `d` should be unit length so that `t` is a distance.
-    pub fn ray_neumann(&self, o: Vec2, d: Vec2, t_min: f64, t_max: f64) -> Option<RayHit> {
-        let mut best: Option<(f64, &Segment)> = None;
-        for s in &self.neumann {
+    /// First reflecting-boundary hit of `o + t d` with `t ∈ (0, t_max]`,
+    /// ignoring segment `skip` (the wall a walker is standing on). `d` should
+    /// be unit length so that `t` is a distance.
+    ///
+    /// There is deliberately no minimum hit distance: near a concave corner
+    /// the adjacent wall can be arbitrarily close, and ignoring a near hit
+    /// lets the walker pass through it into the obstacle.
+    pub fn ray_neumann(&self, o: Vec2, d: Vec2, t_max: f64, skip: Option<usize>) -> Option<RayHit> {
+        let mut best: Option<(f64, usize)> = None;
+        for (i, s) in self.neumann.iter().enumerate() {
+            if skip == Some(i) {
+                continue;
+            }
             let limit = best.map_or(t_max, |(t, _)| t);
             // `limit` already shrinks to the best hit so far.
-            if let Some(t) = s.ray_intersect(o, d, t_min, limit) {
-                best = Some((t, s));
+            if let Some(t) = s.ray_intersect(o, d, 0.0, limit) {
+                best = Some((t, i));
             }
         }
-        best.map(|(t, s)| {
-            let n = s.left_normal();
-            RayHit { t, point: o + t * d, normal: if n.dot(d) > 0.0 { -n } else { n } }
+        best.map(|(t, i)| {
+            let n = self.neumann[i].left_normal();
+            RayHit { t, point: o + t * d, normal: if n.dot(d) > 0.0 { -n } else { n }, segment: i }
         })
     }
 }
@@ -253,21 +263,36 @@ mod tests {
     #[test]
     fn ray_hit_normal_faces_the_ray() {
         let b = unit_square_obstacle();
-        let h = b.ray_neumann(Vec2::new(3.0, 0.5), -Vec2::X, 0.0, 10.0).unwrap();
+        let h = b.ray_neumann(Vec2::new(3.0, 0.5), -Vec2::X, 10.0, None).unwrap();
         assert!((h.t - 2.0).abs() < 1e-14);
         assert_eq!(h.point, Vec2::new(1.0, 0.5));
         assert_eq!(h.normal, Vec2::X);
         // From inside, the same edge hit gets the opposite normal.
-        let h = b.ray_neumann(Vec2::new(0.5, 0.5), Vec2::X, 0.0, 10.0).unwrap();
+        let h = b.ray_neumann(Vec2::new(0.5, 0.5), Vec2::X, 10.0, None).unwrap();
         assert_eq!(h.normal, -Vec2::X);
-        assert!(b.ray_neumann(Vec2::new(3.0, 0.5), Vec2::X, 0.0, 10.0).is_none());
+        assert!(b.ray_neumann(Vec2::new(3.0, 0.5), Vec2::X, 10.0, None).is_none());
+    }
+
+    #[test]
+    fn ray_from_a_wall_sees_an_adjacent_wall_at_any_distance() {
+        // Concave corner of an L-shaped room seen from inside: walker on the
+        // bottom wall 1e-9 from the corner, heading up-left into the corner.
+        let room = Polyline::new(vec![Vec2::ZERO, Vec2::new(2.0, 0.0), Vec2::new(2.0, 2.0), Vec2::new(0.0, 2.0)], true).unwrap();
+        let b = Boundary::new(&[], &[room]).unwrap();
+        let x = Vec2::new(1e-9, 0.0);
+        let d = Vec2::new(-1.0, 1.0).normalize();
+        let h = b.ray_neumann(x, d, 1.0, Some(0)).expect("left wall hit");
+        assert_eq!(h.segment, 3);
+        assert!(h.t < 2e-9);
+        // The wall it stands on is skipped even for grazing directions.
+        assert!(b.ray_neumann(x, Vec2::X, 3.0, Some(0)).is_some_and(|h| h.segment == 1));
     }
 
     #[test]
     fn ray_through_vertex_does_not_leak() {
         let b = unit_square_obstacle();
         let d = Vec2::new(-1.0, -1.0).normalize();
-        assert!(b.ray_neumann(Vec2::new(2.0, 2.0), d, 0.0, 10.0).is_some());
+        assert!(b.ray_neumann(Vec2::new(2.0, 2.0), d, 10.0, None).is_some());
     }
 
     #[test]

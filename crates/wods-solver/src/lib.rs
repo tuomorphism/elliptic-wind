@@ -143,7 +143,7 @@ pub struct TiledSolver<'a> {
 fn settings_hash(scene: &Scene<'_>, c: &SolverConfig) -> u64 {
     let mut h = StableHasher::default();
     let w = &c.walk;
-    h.f64(w.epsilon).f64(w.min_star_radius).u64(u64::from(w.max_steps)).f64(w.ray_offset).f64(w.silhouette_tol);
+    h.f64(w.epsilon).f64(w.min_star_radius).u64(u64::from(w.max_steps)).f64(w.silhouette_tol);
     h.u64(c.samples_per_replicate).u64(u64::from(c.replicates)).u64(c.run_seed);
     h.f64(c.layout.node_spacing).f64(c.layout.wall_offset).u64(c.layout.nx as u64).u64(c.layout.ny as u64);
     h.u64(scene.data_version).u64(u64::from(scene.source.is_some()));

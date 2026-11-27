@@ -143,8 +143,8 @@ fn neumann_wall_changes_the_answer() {
     assert!((est.mean - phi(x)).abs() > 10.0 * est.std_error, "{est:?} vs {}", phi(x));
 }
 
-/// Regression: a walk starting closer to a wall than `ray_offset` (but not on
-/// it) must still reflect, not slip through and get trapped inside the obstacle.
+/// Regression: a walk starting 1e-10 off a wall (but not on it) must still
+/// reflect, not slip through and get trapped inside the obstacle.
 #[test]
 fn start_just_off_a_wall_does_not_leak() {
     const A: f64 = 0.5;
@@ -157,7 +157,6 @@ fn start_just_off_a_wall_does_not_leak() {
     let b = Boundary::new(&[outer], &[poly.into_polyline()]).unwrap();
     let prob = Problem::new(&b, &phi).unwrap();
     let cfg = WalkConfig::for_scale(b.scale());
-    assert!(1e-10 < cfg.ray_offset);
     let x = mid + 1e-10 * outward;
     let est = estimate_point(&prob, &cfg, x, 4_000, key(0)).unwrap();
     assert_eq!(est.truncated, 0);

@@ -6,6 +6,7 @@
 //! traced walks. No unverified stages (tiling, gradients) are involved.
 
 mod tiled;
+mod urban;
 
 use std::{f64::consts::PI, fs, path::PathBuf, time::Instant};
 
@@ -48,6 +49,27 @@ enum Cmd {
         simplify: f64,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Tiled potential-flow solve around building footprints (uniform wind).
+    Urban {
+        path: PathBuf,
+        /// Tile edge length (m).
+        #[arg(long, default_value_t = 100.0)]
+        tile: f64,
+        /// Interface node spacing (m).
+        #[arg(long, default_value_t = 5.0)]
+        spacing: f64,
+        /// Margin around the footprints (m).
+        #[arg(long, default_value_t = 60.0)]
+        margin: f64,
+        /// Walks per replicate per node (8 replicates).
+        #[arg(long, default_value_t = 32)]
+        samples: u64,
+        /// Wind direction, degrees clockwise from north it blows *towards* (90 = eastward).
+        #[arg(long, default_value_t = 90.0)]
+        heading: f64,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
     },
     /// Export a tiled WoDS solve: layout, interface nodes, local walks, tiled field.
     VizTiled {
@@ -323,6 +345,9 @@ fn main() -> Result<()> {
                 fs::write(&out, serde_json::to_string(&json)?)?;
                 eprintln!("wrote {}", out.display());
             }
+        }
+        Cmd::Urban { path, tile, spacing, margin, samples, heading, seed } => {
+            urban::run(&path, tile, spacing, margin, samples, heading, seed)?;
         }
         Cmd::VizTiled { out, grid, samples, seed } => {
             let scenes = tiled::export(grid, samples, seed)?;
