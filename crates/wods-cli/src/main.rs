@@ -83,6 +83,10 @@ enum Cmd {
         /// Solve the full potential φ instead of the disturbance ψ = φ − U·x.
         #[arg(long)]
         direct: bool,
+        /// Keep only buildings entirely inside this window, local metres
+        /// `x0,y0,x1,y1` (see `wods footprints` for the local origin).
+        #[arg(long, value_delimiter = ',')]
+        window: Option<Vec<f64>>,
     },
     /// RK4 streamlines and flow checks on a field exported by `urban --out`.
     Streamlines {
@@ -374,8 +378,10 @@ fn main() -> Result<()> {
                 eprintln!("wrote {}", out.display());
             }
         }
-        Cmd::Urban { path, tile, spacing, margin, samples, heading, seed, out, grid, pairs, direct } => {
-            urban::run(&path, tile, spacing, margin, samples, heading, seed, !direct, out.as_deref().map(|o| (o, grid, pairs)))?;
+        Cmd::Urban { path, tile, spacing, margin, samples, heading, seed, out, grid, pairs, direct, window } => {
+            anyhow::ensure!(window.as_ref().is_none_or(|w| w.len() == 4), "--window takes x0,y0,x1,y1");
+            let window = window.map(|w| (Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])));
+            urban::run(&path, tile, spacing, margin, samples, heading, seed, !direct, window, out.as_deref().map(|o| (o, grid, pairs)))?;
         }
         Cmd::Streamlines { input, out, seed_spacing, lattice, step } => {
             streamlines::run(&input, &out, seed_spacing, lattice, step)?;

@@ -28,12 +28,33 @@ pub fn run(
     heading: f64,
     seed: u64,
     disturbance: bool,
+    window: Option<(Vec2, Vec2)>,
     export: Option<(&Path, f64, u64)>,
 ) -> Result<()> {
     ensure!(tile > 0.0 && spacing > 0.0 && margin > 0.0, "tile, spacing and margin must be positive");
     let t0 = Instant::now();
     let data = shapefile::read_shapefile(path)?;
-    let prep = footprints::prepare_obstacles(&data.footprints, &footprints::PrepareConfig::default())?;
+    let mut prep = footprints::prepare_obstacles(&data.footprints, &footprints::PrepareConfig::default())?;
+    let mut data = data;
+    if let Some((wlo, whi)) = window {
+        ensure!(wlo.x < whi.x && wlo.y < whi.y, "window must be x0,y0,x1,y1 with x0 < x1 and y0 < y1");
+        let inside = |lo: Vec2, hi: Vec2| lo.x >= wlo.x && lo.y >= wlo.y && hi.x <= whi.x && hi.y <= whi.y;
+        let before = prep.obstacles.len();
+        prep.obstacles.retain(|o| {
+            let (lo, hi) = o.bounds();
+            inside(lo, hi)
+        });
+        let o = prep.origin;
+        data.footprints.retain(|f| {
+            let (lo, hi) = f.rings[0].iter().fold((Vec2::splat(f64::INFINITY), Vec2::splat(f64::NEG_INFINITY)), |(a, b), &p| (a.min(p - o), b.max(p - o)));
+            inside(lo, hi)
+        });
+        ensure!(!prep.obstacles.is_empty(), "no building lies entirely inside the window");
+        prep.input_footprints = data.footprints.len();
+        prep.input_area = prep.obstacles.iter().map(|o| o.signed_area().abs()).sum();
+        eprintln!("window ({:.0}, {:.0})..({:.0}, {:.0}): kept {} of {} buildings, {} register footprints", wlo.x, wlo.y, whi.x, whi.y, prep.obstacles.len(), before, data.footprints.len());
+    }
+    let data = data;
     let (mut lo, mut hi) = prep.obstacles[0].bounds();
     for o in &prep.obstacles {
         let (a, b) = o.bounds();
@@ -172,10 +193,12 @@ fn export_bundle(
     let (gx, gy) = (((max.x - min.x) / grid).round() as usize, ((max.y - min.y) / grid).round() as usize);
     let cells: Vec<Vec2> =
         (0..gx * gy).map(|i| min + Vec2::new((i % gx) as f64 + 0.5, (i / gx) as f64 + 0.5) * grid).collect();
-    // Street points at least 1 m from any wall; others stay empty.
+    // Street points at least 1 m from any wall and from the outer box (the
+    // smallest ball the gradient estimator accepts); others stay empty.
+    let box_distance = |p: Vec2| (p - min).min(max - p).min_element();
     let keep: Vec<bool> = cells
         .par_iter()
-        .map(|&p| !s.layout.in_obstacle(p) && wall_distance(&prep.obstacles, p) > 1.0)
+        .map(|&p| !s.layout.in_obstacle(p) && wall_distance(&prep.obstacles, p) > 1.0 && box_distance(p) > 1.0)
         .collect();
     let pts: Vec<Vec2> = cells.iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| *p).collect();
     let t0 = Instant::now();

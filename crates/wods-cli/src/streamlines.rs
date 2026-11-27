@@ -67,7 +67,19 @@ pub fn run(input: &Path, out: &Path, seed_spacing: f64, lattice: f64, step: f64)
             seeds.extend((0..n).map(|k| a + (b - a) * ((k as f64 + 0.5) / n as f64)));
         }
     }
-    let upwind: Vec<Streamline> = seeds.par_iter().map(|&s| trace(&grid, s, &cfg, blocked)).collect();
+    // Cells within the gradient estimator's minimum ball of the box are left
+    // empty, so a line running out of data in that strip has left the box.
+    let edge_strip = 2.0 * ex.grid.max(1.0);
+    let classify = |mut l: Streamline| {
+        if let (Stop::NoData, Some(&[x, y])) = (l.stop, l.points.last()) {
+            let p = Vec2::new(x, y);
+            if (p - min).min(max - p).min_element() < edge_strip {
+                l.stop = Stop::LeftDomain;
+            }
+        }
+        l
+    };
+    let upwind: Vec<Streamline> = seeds.par_iter().map(|&s| classify(trace(&grid, s, &cfg, blocked))).collect();
 
     // Lattice seeds through streets, traced both ways and joined.
     let (lx, ly) = (((max.x - min.x) / lattice) as usize, ((max.y - min.y) / lattice) as usize);
