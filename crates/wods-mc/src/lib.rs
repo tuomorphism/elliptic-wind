@@ -37,11 +37,13 @@
 
 mod estimate;
 mod rng;
+mod transition;
 mod walk;
 
 pub use estimate::{estimate_point, estimate_points, Estimate};
 pub use rng::{walk_rng, StreamKey};
-pub use walk::{walk, walk_observed, Problem, ScalarField, StepInfo, WalkConfig, WalkSample};
+pub use transition::{estimate_transition, ExitContribution, ExitMap, TransitionRow, MAX_STENCIL};
+pub use walk::{first_passage, walk, walk_observed, Exit, Problem, ScalarField, StepInfo, WalkConfig, WalkSample};
 
 use wods_geom::Vec2;
 

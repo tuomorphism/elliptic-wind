@@ -31,6 +31,9 @@ use crate::{GeomError, Polyline, Segment, Vec2};
 pub struct ClosestPoint {
     pub point: Vec2,
     pub distance: f64,
+    /// Index of the segment the point lies on, in flattening order: polylines
+    /// in the order given, each contributing its edges in vertex order.
+    pub segment: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -150,15 +153,15 @@ impl Boundary {
 }
 
 fn closest(segs: &[Segment], x: Vec2) -> Option<ClosestPoint> {
-    let mut best: Option<(f64, Vec2)> = None;
-    for s in segs {
+    let mut best: Option<(f64, Vec2, usize)> = None;
+    for (i, s) in segs.iter().enumerate() {
         let p = s.closest_point(x);
         let dsq = (x - p).length_squared();
-        if best.is_none_or(|(b, _)| dsq < b) {
-            best = Some((dsq, p));
+        if best.is_none_or(|(b, _, _)| dsq < b) {
+            best = Some((dsq, p, i));
         }
     }
-    best.map(|(dsq, point)| ClosestPoint { point, distance: dsq.sqrt() })
+    best.map(|(dsq, point, segment)| ClosestPoint { point, distance: dsq.sqrt(), segment })
 }
 
 /// Side of the line through `a` with direction `e` that `x` is on:
@@ -265,6 +268,7 @@ mod tests {
         let c = b.closest_dirichlet(Vec2::new(0.5, 0.1)).unwrap();
         assert!((c.point - Vec2::new(1.0, 0.1)).length() < 1e-15);
         assert!((c.distance - 0.5).abs() < 1e-15);
+        assert_eq!(c.segment, 1); // CCW rectangle: bottom, right, top, left
         assert!(b.closest_neumann(Vec2::ZERO).is_none());
         assert!((b.scale() - 8f64.sqrt()).abs() < 1e-15);
     }

@@ -100,7 +100,7 @@ fn sample_direction<R: Rng + ?Sized>(rng: &mut R, normal: Option<Vec2>) -> Vec2 
     }
 }
 
-/// One step of a walk, as reported to a [`walk_observed`] observer.
+/// One step of a walk, as reported to a step observer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StepInfo {
     /// Position at the start of the step.
@@ -111,35 +111,52 @@ pub struct StepInfo {
     pub on_neumann: bool,
 }
 
-/// One Walk on Stars sample of `u(x0)`. Precondition: `x0` lies in `Ω`
-/// (not inside an obstacle); this is not checked.
-#[inline]
-pub fn walk<R: Rng + ?Sized>(problem: &Problem<'_>, cfg: &WalkConfig, x0: Vec2, rng: &mut R) -> WalkSample {
-    walk_observed(problem, cfg, x0, rng, |_| {}, |_| {})
+/// Where and how a walk left the domain.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Exit {
+    /// Closest point on the absorbing boundary to the final walker position.
+    pub point: Vec2,
+    /// Absorbing segment index of `point` (see [`wods_geom::ClosestPoint::segment`]).
+    pub segment: usize,
+    /// Final walker position (within `ε` of `point` unless truncated).
+    pub position: Vec2,
+    /// Accumulated source contribution `Σ (r²/4) f(y)`.
+    pub source: f64,
+    pub steps: u32,
+    /// `false` if the walk hit `max_steps`.
+    pub terminated: bool,
 }
 
-/// [`walk`] with observers for each step and for the final position (for
-/// tracing/visualisation; the no-op closures in [`walk`] compile away).
-pub fn walk_observed<R: Rng + ?Sized>(
-    problem: &Problem<'_>,
+/// Core Walk on Stars first-passage sampler: runs one walk from `x0` until it
+/// is within `ε` of the absorbing boundary and reports the exit. Callers attach
+/// boundary data to the exit (`g`, or interpolation onto interface nodes).
+///
+/// Panics if `boundary` has no absorbing segments: every constructor of a
+/// walkable domain ([`Problem::new`], the tile layout) validates this first.
+/// Precondition (unchecked): `x0` lies in the domain, not inside an obstacle.
+pub fn first_passage<R: Rng + ?Sized>(
+    boundary: &Boundary,
+    source: Option<ScalarField<'_>>,
     cfg: &WalkConfig,
     x0: Vec2,
     rng: &mut R,
     mut on_step: impl FnMut(StepInfo),
-    mut on_exit: impl FnMut(Vec2),
-) -> WalkSample {
-    let b = problem.boundary;
+) -> Exit {
+    let b = boundary;
     let mut x = x0;
     // Inward normal if the walker currently sits on Γ_N.
     let mut on_neumann: Option<Vec2> = None;
     let mut source_acc = 0.0;
-    let closest = |x| b.closest_dirichlet(x).expect("Problem::new guarantees a Dirichlet boundary");
+    let closest = |x| b.closest_dirichlet(x).expect("walkable domain must have an absorbing boundary");
+    let exit = |x, steps, terminated, source| {
+        let cd = closest(x);
+        Exit { point: cd.point, segment: cd.segment, position: x, source, steps, terminated }
+    };
 
     for step in 0..cfg.max_steps {
         let cd = closest(x);
         if cd.distance < cfg.epsilon {
-            on_exit(x);
-            return WalkSample { value: source_acc + (problem.dirichlet)(cd.point), steps: step, terminated: true };
+            return Exit { point: cd.point, segment: cd.segment, position: x, source: source_acc, steps: step, terminated: true };
         }
         let r = if b.neumann_segments().is_empty() {
             cd.distance
@@ -149,7 +166,7 @@ pub fn walk_observed<R: Rng + ?Sized>(
         };
         on_step(StepInfo { x, radius: r, on_neumann: on_neumann.is_some() });
 
-        if let Some(f) = problem.source {
+        if let Some(f) = source {
             let w = sample_direction(rng, on_neumann);
             let rho = r * (rng.random::<f64>() * rng.random::<f64>()).sqrt();
             if b.ray_neumann(x, w, cfg.ray_offset, rho).is_none() {
@@ -169,7 +186,27 @@ pub fn walk_observed<R: Rng + ?Sized>(
             }
         }
     }
-    on_exit(x);
-    let cd = closest(x);
-    WalkSample { value: source_acc + (problem.dirichlet)(cd.point), steps: cfg.max_steps, terminated: false }
+    exit(x, cfg.max_steps, false, source_acc)
+}
+
+/// One Walk on Stars sample of `u(x0)`. Precondition: `x0` lies in `Ω`
+/// (not inside an obstacle); this is not checked.
+#[inline]
+pub fn walk<R: Rng + ?Sized>(problem: &Problem<'_>, cfg: &WalkConfig, x0: Vec2, rng: &mut R) -> WalkSample {
+    walk_observed(problem, cfg, x0, rng, |_| {}, |_| {})
+}
+
+/// [`walk`] with observers for each step and for the final position (for
+/// tracing/visualisation; the no-op closures in [`walk`] compile away).
+pub fn walk_observed<R: Rng + ?Sized>(
+    problem: &Problem<'_>,
+    cfg: &WalkConfig,
+    x0: Vec2,
+    rng: &mut R,
+    on_step: impl FnMut(StepInfo),
+    mut on_exit: impl FnMut(Vec2),
+) -> WalkSample {
+    let e = first_passage(problem.boundary, problem.source, cfg, x0, rng, on_step);
+    on_exit(e.position);
+    WalkSample { value: e.source + (problem.dirichlet)(e.point), steps: e.steps, terminated: e.terminated }
 }

@@ -1,7 +1,18 @@
 [package]
 name = "wods-solver"
+description = "Tile layout, interface system assembly and solve for WoDS"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 
 [dependencies]
+wods-geom.workspace = true
+wods-mc.workspace = true
+faer.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
+rand_xoshiro.workspace = true
