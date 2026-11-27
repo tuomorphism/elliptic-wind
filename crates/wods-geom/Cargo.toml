@@ -1,0 +1,10 @@
+[package]
+name = "wods-geom"
+description = "2D geometry primitives and boundary distance/visibility queries for WoDS"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+thiserror.workspace = true

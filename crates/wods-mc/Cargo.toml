@@ -1,0 +1,18 @@
+[package]
+name = "wods-mc"
+description = "Deterministic Walk on Spheres / Walk on Stars estimators for WoDS"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+wods-geom.workspace = true
+rand.workspace = true
+rand_xoshiro.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+rayon.workspace = true
+rand.workspace = true

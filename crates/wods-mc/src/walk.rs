@@ -1,0 +1,175 @@
+use rand::Rng;
+use wods_geom::{Boundary, Vec2};
+
+use crate::McError;
+
+/// Tolerances and limits, all absolute lengths. See crate docs for the bias each controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WalkConfig {
+    /// Absorbing shell width `ε`.
+    pub epsilon: f64,
+    /// Lower clamp on the silhouette distance, avoids stalling at concave corners.
+    pub min_star_radius: f64,
+    /// Walks still running after this many steps are truncated (and reported).
+    pub max_steps: u32,
+    /// Rays ignore hits with `t ≤ ray_offset` (self-intersection guard after reflection).
+    pub ray_offset: f64,
+    /// Points closer than this to an edge line count as on it (silhouette test).
+    pub silhouette_tol: f64,
+}
+
+impl WalkConfig {
+    /// Defaults scaled to a characteristic domain length (e.g. [`Boundary::scale`]).
+    pub fn for_scale(scale: f64) -> Self {
+        Self {
+            epsilon: 1e-4 * scale,
+            min_star_radius: 1e-4 * scale,
+            max_steps: 10_000,
+            ray_offset: 1e-9 * scale,
+            silhouette_tol: 1e-9 * scale,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), McError> {
+        let pos = |v: f64| v > 0.0 && v.is_finite();
+        if !pos(self.epsilon) {
+            return Err(McError::InvalidConfig("epsilon must be positive and finite"));
+        }
+        if !pos(self.min_star_radius) {
+            return Err(McError::InvalidConfig("min_star_radius must be positive and finite"));
+        }
+        if !pos(self.ray_offset) || !pos(self.silhouette_tol) {
+            return Err(McError::InvalidConfig("ray_offset and silhouette_tol must be positive"));
+        }
+        if self.ray_offset >= self.epsilon {
+            return Err(McError::InvalidConfig("ray_offset must be much smaller than epsilon"));
+        }
+        if self.max_steps == 0 {
+            return Err(McError::InvalidConfig("max_steps must be at least 1"));
+        }
+        Ok(())
+    }
+}
+
+pub type ScalarField<'a> = &'a (dyn Fn(Vec2) -> f64 + Sync);
+
+/// Boundary geometry plus data: `g` on `Γ_D`, optional source `f` (`-Δu = f`).
+#[derive(Clone, Copy)]
+pub struct Problem<'a> {
+    boundary: &'a Boundary,
+    dirichlet: ScalarField<'a>,
+    source: Option<ScalarField<'a>>,
+}
+
+impl<'a> Problem<'a> {
+    pub fn new(boundary: &'a Boundary, dirichlet: ScalarField<'a>) -> Result<Self, McError> {
+        if !boundary.has_dirichlet() {
+            return Err(McError::NoDirichlet);
+        }
+        Ok(Self { boundary, dirichlet, source: None })
+    }
+
+    pub fn with_source(mut self, source: ScalarField<'a>) -> Self {
+        self.source = Some(source);
+        self
+    }
+
+    pub fn boundary(&self) -> &'a Boundary {
+        self.boundary
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WalkSample {
+    pub value: f64,
+    pub steps: u32,
+    /// `false` if the walk hit `max_steps`; `value` then uses the closest `Γ_D` point.
+    pub terminated: bool,
+}
+
+/// Uniform direction on the circle, or on the half-circle around `normal`.
+#[inline]
+fn sample_direction<R: Rng + ?Sized>(rng: &mut R, normal: Option<Vec2>) -> Vec2 {
+    match normal {
+        None => Vec2::from_angle(std::f64::consts::TAU * rng.random::<f64>()),
+        Some(n) => {
+            let th = std::f64::consts::PI * (rng.random::<f64>() - 0.5);
+            let (s, c) = th.sin_cos();
+            c * n + s * n.perp()
+        }
+    }
+}
+
+/// One step of a walk, as reported to a [`walk_observed`] observer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepInfo {
+    /// Position at the start of the step.
+    pub x: Vec2,
+    /// Star radius used for this step.
+    pub radius: f64,
+    /// Whether `x` was on the reflecting boundary.
+    pub on_neumann: bool,
+}
+
+/// One Walk on Stars sample of `u(x0)`. Precondition: `x0` lies in `Ω`
+/// (not inside an obstacle); this is not checked.
+#[inline]
+pub fn walk<R: Rng + ?Sized>(problem: &Problem<'_>, cfg: &WalkConfig, x0: Vec2, rng: &mut R) -> WalkSample {
+    walk_observed(problem, cfg, x0, rng, |_| {}, |_| {})
+}
+
+/// [`walk`] with observers for each step and for the final position (for
+/// tracing/visualisation; the no-op closures in [`walk`] compile away).
+pub fn walk_observed<R: Rng + ?Sized>(
+    problem: &Problem<'_>,
+    cfg: &WalkConfig,
+    x0: Vec2,
+    rng: &mut R,
+    mut on_step: impl FnMut(StepInfo),
+    mut on_exit: impl FnMut(Vec2),
+) -> WalkSample {
+    let b = problem.boundary;
+    let mut x = x0;
+    // Inward normal if the walker currently sits on Γ_N.
+    let mut on_neumann: Option<Vec2> = None;
+    let mut source_acc = 0.0;
+    let closest = |x| b.closest_dirichlet(x).expect("Problem::new guarantees a Dirichlet boundary");
+
+    for step in 0..cfg.max_steps {
+        let cd = closest(x);
+        if cd.distance < cfg.epsilon {
+            on_exit(x);
+            return WalkSample { value: source_acc + (problem.dirichlet)(cd.point), steps: step, terminated: true };
+        }
+        let r = if b.neumann_segments().is_empty() {
+            cd.distance
+        } else {
+            let ds = b.silhouette_distance(x, cfg.silhouette_tol, on_neumann);
+            cd.distance.min(ds.max(cfg.min_star_radius))
+        };
+        on_step(StepInfo { x, radius: r, on_neumann: on_neumann.is_some() });
+
+        if let Some(f) = problem.source {
+            let w = sample_direction(rng, on_neumann);
+            let rho = r * (rng.random::<f64>() * rng.random::<f64>()).sqrt();
+            if b.ray_neumann(x, w, cfg.ray_offset, rho).is_none() {
+                source_acc += 0.25 * r * r * f(x + rho * w);
+            }
+        }
+
+        let v = sample_direction(rng, on_neumann);
+        match b.ray_neumann(x, v, cfg.ray_offset, r) {
+            Some(hit) => {
+                x = hit.point;
+                on_neumann = Some(hit.normal);
+            }
+            None => {
+                x += r * v;
+                on_neumann = None;
+            }
+        }
+    }
+    on_exit(x);
+    let cd = closest(x);
+    WalkSample { value: source_acc + (problem.dirichlet)(cd.point), steps: cfg.max_steps, terminated: false }
+}
