@@ -1,0 +1,58 @@
+% Shared preamble for the EllipticWind math walkthrough.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,patterns,decorations.pathreplacing}
+\usepackage[most]{tcolorbox}
+\usepackage{caption}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+
+% ---- notation
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\GD}{\Gamma_{D}}
+\newcommand{\GN}{\Gamma_{N}}
+\newcommand{\St}{\mathrm{St}}
+\newcommand{\abs}[1]{\left\lvert #1 \right\rvert}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\code}[1]{\texttt{\small #1}}
+% Let long identifiers (snake_case test names, paths) break after underscores and slashes.
+\let\origunderscore\_
+\renewcommand{\_}{\origunderscore\allowbreak}
+\AtBeginDocument{\sloppy}
+
+% ---- boxes: what is derived, assumed, checked, or open
+\newtcolorbox{assumption}[1][]{colback=blue!3,colframe=blue!45!black,fonttitle=\bfseries\small,title={Assumption #1},breakable,left=4pt,right=4pt,top=2pt,bottom=2pt}
+\newtcolorbox{gap}[1][]{colback=orange!6,colframe=orange!70!black,fonttitle=\bfseries\small,title={Gap #1},breakable,left=4pt,right=4pt,top=2pt,bottom=2pt}
+\newtcolorbox{finding}[1][]{colback=red!4,colframe=red!60!black,fonttitle=\bfseries\small,title={Finding #1},breakable,left=4pt,right=4pt,top=2pt,bottom=2pt}
+\newtcolorbox{paperbox}[1][]{colback=gray!5,colframe=gray!55!black,fonttitle=\bfseries\small,title={Compared with the paper #1},breakable,left=4pt,right=4pt,top=2pt,bottom=2pt}
+\newtcolorbox{codebox}{colback=green!3,colframe=green!35!black,fonttitle=\bfseries\small,title={In the code},breakable,left=4pt,right=4pt,top=2pt,bottom=2pt}
+
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+% Status legend used in every part's summary table.
+\newcommand{\proven}{\textcolor{green!45!black}{derived here}}
+\newcommand{\cited}{\textcolor{blue!60!black}{cited}}
+\newcommand{\enforced}{\textcolor{green!45!black}{enforced in code}}
+\newcommand{\tested}{\textcolor{green!45!black}{tested}}
+\newcommand{\empirical}{\textcolor{orange!70!black}{empirical only}}
+\newcommand{\open}{\textcolor{red!60!black}{open}}
+
+\newcommand{\paperref}{Jambon, Nabizadeh, Konakovi\'c Lukovi\'c, \emph{Walk on Decomposed Subdomains} (ACM TOG 45(4), 2026), the \code{wods.pdf} in the repository root}

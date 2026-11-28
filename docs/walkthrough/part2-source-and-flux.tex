@@ -1,0 +1,213 @@
+\input{preamble}
+\title{EllipticWind math walkthrough\\[2pt]\large Part 2: The source and wall-flux terms}
+\date{28 November 2026 \quad (code at commit \code{80d1209})}
+\begin{document}
+\maketitle
+
+\noindent Part~1 derived the representation on a star (its Proposition~1):
+\begin{equation}\label{eq:wost}
+  \alpha(x)\,u(x) = \int_{\partial\St} P_B\,u\dd\ell
+  \;+\; \underbrace{\int_{\partial\St\cap\GN} G_B(x,y)\,h(y)\dd\ell(y)}_{\text{wall flux}}
+  \;+\; \underbrace{\int_{\St} G_B(x,y)\,f(y)\dd y}_{\text{source}},
+\end{equation}
+with $-\Delta u=f$, $\partial u/\partial n = h$ on walls ($n$ out of $\Omega$), $G_B(x,y)=\frac{1}{2\pi}\ln\frac{r}{\abs{y-x}}$,
+and $\St=\St(x,r)$ the region visible from $x$ inside $B(x,r)$. This part derives how the code samples the last two terms.
+
+\begin{paperbox}
+The paper treats only $f=0$ and $h=0$ (``extending the method to more general settings is left for future work'', Sec.~3).
+Both terms below are therefore our own extension. We need $h\neq 0$ for the disturbance model of part~6. The source term is
+used only in the Poisson tests.
+\end{paperbox}
+
+\tableofcontents
+
+\section{The source term}
+
+\subsection{Mass of the disc's Green's function}
+In polar coordinates $y = x + \rho\,\omega$ around $x$,
+\begin{equation}
+  \int_{B(x,r)} G_B(x,y)\dd y
+  = \int_0^{2\pi}\!\!\int_0^r \frac{1}{2\pi}\ln\frac{r}{\rho}\;\rho\dd\rho\dd\theta
+  = \int_0^r \rho\ln\frac{r}{\rho}\dd\rho
+  = r^2\int_0^1 s\ln\frac1s\dd s = \frac{r^2}{4}.
+\end{equation}
+
+\subsection{Sampling a point from the Green's function}
+We want $\rho$ with density proportional to $\rho\ln(r/\rho)$ on $[0,r]$. Write $s=\rho/r$, so the target density is
+$p(s) = 4 s\ln(1/s)$ on $[0,1]$ (normalised by the integral above).
+
+\begin{lemma}
+If $U_1,U_2$ are independent and uniform on $(0,1)$, then $S=\sqrt{U_1U_2}$ has density $4s\ln(1/s)$.
+\end{lemma}
+\begin{proof}
+$T=U_1U_2$ has density $p_T(t)=\int_t^1 \frac{1}{u}\dd u = -\ln t$ on $(0,1)$. With $S=\sqrt T$,
+$p_S(s)=p_T(s^2)\cdot 2s = -2s\ln s^2 = 4s\ln(1/s)$.
+\end{proof}
+
+\subsection{Restricting to the star and the weight}
+Because $\St$ is star-shaped, in polar coordinates it is $\{x+\rho\omega : 0\le\rho<\min(r,t(\omega))\}$, where $t(\omega)$ is
+the first wall hit along $\omega$. Hence
+\begin{equation}
+  \int_{\St} G_B f\dd y = \int \frac{\dd\theta}{2\pi}\int_0^r \ln\frac{r}{\rho}\, f(x+\rho\omega)\,
+  \mathbf{1}[\rho<t(\omega)]\;\rho\dd\rho .
+\end{equation}
+Draw $\theta$ with the same pdf as a walk step ($1/2\pi$ inside, $1/\pi$ on a wall), $\rho$ as in the lemma, and divide by
+$\alpha$:
+
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+walker & estimate of $\frac{1}{\alpha}\int_{\St} G_B f$ & check \\
+\midrule
+interior ($\alpha=1$) & $\frac{r^2}{4}\,f(y)\,\mathbf{1}[\text{$y$ visible}]$ & $\frac{1}{2\pi}\big/\frac{1}{2\pi}=1$ \\[3pt]
+on a wall ($\alpha=\frac12$) & $\frac{r^2}{4}\,f(y)\,\mathbf{1}[\text{$y$ visible}]$ & $2\cdot\frac{1}{2\pi}\big/\frac{1}{\pi}=1$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent The same weight $r^2/4$ in both cases. ``Visible'' means the ray from $x$ towards $y$ hits no wall before $y$.
+
+\begin{codebox}
+\code{walk.rs}, \code{first\_passage}: draws an \emph{independent} direction $w$ for the source sample, sets
+$\rho = r\sqrt{U_1U_2}$, checks visibility with \code{ray\_neumann(x, w, rho, skip)}, and adds
+\code{0.25 * r * r * f(x + rho * w)} (line 209). Using an independent direction is fine: each term of \eqref{eq:wost} only
+has to be estimated without bias, not jointly.
+\end{codebox}
+
+\section{The wall-flux term}
+
+\subsection{Sign}
+In part~1 the wall term came out as $+\int G_B\,\partial_n u$ with $n$ outward from $\St$. On a wall piece that is outward from
+$\Omega$, so the term is $+\int G_B h$ under our convention $h=\partial u/\partial n$, $n$ pointing into the building.
+
+\begin{paperbox}[(sign)]
+As extracted from the PDF, the paper's general boundary integral equation (Sec.~4.1) reads
+$\alpha u = \int_{\partial A}\big(P\,u - G\,\partial_{n}u\big) + \int_A G f$, with problem (1) written as $\Delta u = f$ and
+$G$ solving $\Delta G=-\delta$. Taken literally, those conventions give $+G\,\partial_n u$ and $-Gf$, the opposite signs to
+what is printed, so the paper presumably uses a different normal or source convention than its problem statement suggests.
+It does not matter for the paper, which sets $f=h=0$. For us it does, so our sign is pinned by tests rather than by the
+paper: \code{channel\_with\_wall\_flux} (\code{tests/flux.rs}) solves $u=xy$ with fluxes $\mp x$ on the two walls and passes
+within $1\sigma$; with the opposite sign it would fail by many $\sigma$.
+\end{paperbox}
+
+\subsection{The integration set: visible walls only}
+\eqref{eq:wost} integrates over $\partial\St\cap\GN$: the walls that are part of the boundary of the \emph{visible} region.
+A wall segment can lie inside $B(x,r)$ and still be hidden from $x$ behind another wall. Part~1's silhouette rule does not
+prevent this. It guarantees no shadow \emph{edges}, not that every wall inside the disc is visible.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=1.1]
+  \fill[blue!6] (0,0) circle (2.3);
+  \draw[blue!50!black,thick] (0,0) circle (2.3);
+  \fill[gray!35] (-3.2,0.5) rectangle (3.2,0.9);
+  \draw[thick] (-3.2,0.5) rectangle (3.2,0.9);
+  \draw[green!45!black,line width=2pt] ({-sqrt(2.3*2.3-0.25)},0.5) -- ({sqrt(2.3*2.3-0.25)},0.5);
+  \draw[red!70!black,line width=2pt] ({-sqrt(2.3*2.3-0.81)},0.9) -- ({sqrt(2.3*2.3-0.81)},0.9);
+  \fill (0,-0.5) circle (1.5pt) node[below] {$x$};
+  \draw[-{Stealth}] (0,-0.5) -- (0.9,0.5);
+  \node[font=\scriptsize,green!40!black,anchor=north west] at (-3.2,0.42) {front face: visible, on $\partial\St$};
+  \node[font=\scriptsize,red!60!black,anchor=south west] at (0.6,0.98) {back face: in the disc, hidden};
+  \fill[red!70!black] (-3.2,0.5) circle (1.8pt);
+  \fill[red!70!black] (3.2,0.5) circle (1.8pt);
+  \node[font=\scriptsize,red!60!black,anchor=north] at (3.2,0.42) {silhouette};
+  \node[font=\scriptsize,red!60!black,anchor=east] at (-3.28,0.5) {silhouette};
+  \node[font=\small,blue!50!black] at (-1.6,-1.6) {$B(x,r)$};
+\end{tikzpicture}
+\caption{A long, thin building. Its silhouette corners are far away, so the star radius can exceed the building's thickness.
+The back face then lies inside $B(x,r)$ but is not part of $\partial\St$, and must not contribute to the flux term.}
+\label{fig:thin}
+\end{figure}
+
+\subsection{The estimator}
+Let $W(x,r) = \GN\cap B(x,r)$ be all wall pieces inside the disc, with total length $L$. Drawing $z$ uniformly by length on
+$W$ (pdf $1/L$) and including a visibility indicator gives an unbiased estimate of the flux term divided by $\alpha$:
+\begin{equation}\label{eq:flux-est}
+  \frac{1}{\alpha(x)}\;L\;G_B(x,z)\;h(z)\;\mathbf{1}[\,z \text{ visible from } x\,],
+  \qquad \E[\,\cdot\,] = \frac{1}{\alpha(x)}\int_{\partial\St\cap\GN} G_B h\dd\ell .
+\end{equation}
+The factor $1/\alpha$ is explicit here (2 on a wall), unlike in the walk step and the source term. There it cancelled against
+the half-circle direction pdf. This term is sampled by length, not by direction.
+
+\begin{remark}
+$G_B(x,z)$ has a logarithmic singularity when $x$ lies on a wall and $z$ is near $x$ on the same segment. It is integrable
+with finite variance ($\int_0 \ln^2 s\dd s<\infty$), so no special treatment is needed for unbiasedness.
+\end{remark}
+
+\begin{finding}[F1: the code omits the visibility indicator]
+\code{walk.rs} line 215--224 samples $z$ uniformly on \emph{all} of $W(x,r)$ via
+\code{Boundary::sample\_neumann\_in\_disc} and adds $\frac{1}{\alpha}L\,G_B h$ without checking visibility. Hidden walls inside
+the disc (\cref{fig:thin}) therefore contribute, which biases every solve with $h\neq0$ near thin or elongated buildings.
+
+\textbf{Evidence} (manufactured solution, \code{crates/wods-mc/examples/flux\_visibility.rs}). Take $u=x^2-y^2$ in the box
+$[-2,2]^2$, Dirichlet data $u$ on the box, exact flux $h=\nabla u\cdot n$ on the walls, 40\,000 walks per point:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+obstacle & point & estimate & exact & error \\
+\midrule
+slab $3\times0.2$ & $(0,\ 0.3)$ & $+0.0478$ & $-0.0900$ & $+0.138$ \ ($+8.2\sigma$) \\
+slab $3\times0.2$ & $(0,\ -0.6)$ & $-0.2360$ & $-0.3600$ & $+0.124$ \ ($+7.4\sigma$) \\
+slab $3\times0.2$ & $(1,\ 0.4)$ & $+0.9004$ & $+0.8400$ & $+0.060$ \ ($+3.7\sigma$) \\
+slab $3\times0.2$ & $(-0.4,\ 1.2)$ & $-1.2304$ & $-1.2800$ & $+0.050$ \ ($+3.1\sigma$) \\
+\bottomrule
+\end{tabular}
+\end{center}
+\noindent The cylinder of radius 0.5 is the control: at $(0,0.7)$, $(0,-0.9)$, $(1,0.4)$, $(-0.4,1.2)$ the errors are
+$+0.3\sigma$, $-1.7\sigma$, $0.0\sigma$, $+0.4\sigma$.
+
+\textbf{Diagnosis.} Three temporary patches (none committed) isolated the cause at $(0,0.3)$ and $(0,-0.6)$:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+flux samples counted & $(0,\,0.3)$ & $(0,\,-0.6)$ \\
+\midrule
+all walls in the disc (current code) & $+8.2\sigma$ & $+7.4\sigma$ \\
+only if the ray $x\to z$ is unobstructed & $+3.9\sigma$ & $+4.8\sigma$ \\
+\quad and, on a wall, only $(z-x)\cdot n_{\text{in}} > 0$ & $-3.9\sigma$ & $-0.3\sigma$ \\
+\quad and, on a wall, $(z-x)\cdot n_{\text{in}} \ge 0$ (own face included) & $-0.6\sigma$ & $+1.2\sigma$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent The second row is not enough: a walker \emph{on} the top face skips its own segment when casting rays, so a ray to the
+bottom face passes through the slab unobstructed. From a wall point only the half-plane facing into $\Omega$ is visible. The third
+row overcorrects: points on the walker's own face have $(z-x)\cdot n=0$, lie on the boundary of that half-plane, and carry the
+largest weight ($G_B$ is singular at $z=x$). The fourth row is the correct rule and is unbiased; the cylinder control is unchanged
+by any of the patches. Other suspects were ruled out: shrinking $r_{\min}$ a thousandfold changed nothing, and no walk ever
+stepped inside the slab (0 of 40\,000).
+
+\textbf{Why the existing tests missed it.} Every flux test used either straight channel walls (nothing behind them) or a
+circle, where the back side is always farther than the tangent points, so it never enters the disc.
+
+\textbf{Impact.} The disturbance model (part~6) uses $h=-U\cdot n$ on every wall. Front and back faces of a building have
+opposite normals, so a hidden back face adds a contribution of the opposite sign. The Helsinki slab buildings are exactly
+the thin, long case. Their published fields carry this bias by an amount not yet measured.
+
+\textbf{Proposed fix.} Implement the indicator in \eqref{eq:flux-est} as: $z$ is visible from $x$ if (i) when $x$ is on a wall
+with inward normal $n_{\text{in}}$, $(z-x)\cdot n_{\text{in}}\ge -10^{-9}\abs{z-x}$; and (ii) the ray from $x$ towards $z$, skipping the
+walker's own segment, hits no wall before $z$. Add the slab manufactured solution as a regression test (it caught both wrong
+variants above), then re-run the Helsinki scenes.
+\end{finding}
+
+\section{Summary}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}Xl@{}}
+\toprule
+Statement & Status \\
+\midrule
+$\int_B G_B = r^2/4$; $\rho=r\sqrt{U_1U_2}$ samples $G_B$ & \proven \\
+Source weight $r^2/4$ on and off walls, with visibility & \proven; \tested{} (\code{wos\_poisson\_unit\_square}) \\
+Wall-flux sign $+G_B h$ with $n$ out of $\Omega$ & \proven; \tested{} (\code{channel\_with\_wall\_flux}) \\
+Flux estimator \eqref{eq:flux-est} with $1/\alpha$ and visibility & \proven \\
+Code omits the visibility indicator (F1) & \open{} (confirmed; fix tested, not committed) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\end{document}

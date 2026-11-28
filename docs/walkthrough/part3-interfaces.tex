@@ -1,0 +1,172 @@
+\input{preamble}
+\title{EllipticWind math walkthrough\\[2pt]\large Part 3: Interface equations and cubic interpolation}
+\date{28 November 2026 \quad (code at commit \code{80d1209})}
+\begin{document}
+\maketitle
+
+\noindent Parts~1--2 give an unbiased estimator of $u$ at a point, given boundary values on the domain the walk runs in. This
+part turns that into a global solve: the domain is cut into tiles, the unknowns are values of $u$ on the tile edges
+(\emph{interfaces}), and walks inside small local domains link each unknown to its neighbours.
+
+\tableofcontents
+
+\section{Layout}
+
+The box is split into $n_x\times n_y$ square tiles. Edges on the box are physical boundary $\GD$; all other tile edges are
+interfaces. Walls cut an interface into \emph{spans}, the parts that lie in $\Omega$. Each span carries \emph{nodes}:
+\begin{itemize}
+  \item at both ends: a grid vertex (unknown if interior, known value $g$ if on the box), or a point nudged
+        \code{wall\_offset} ($10^{-6}\times$ the diagonal) into the span where it meets a wall;
+  \item in between: evenly spaced, at most \code{node\_spacing} apart.
+\end{itemize}
+
+\section{The interface equation}
+
+\subsection{An exact identity}
+Take a node $x_i$ on interface edge $e$. Its \emph{co-edge domain} $D_e$ is the union of the two tiles sharing $e$, minus the
+buildings. Its outline $\partial D_e$ consists of other interfaces and possibly box edges, and $x_i$ is strictly inside.
+Applying the first-exit representation (part~1, and the paper's Theorem~A.1) to $D_e$, with its outline as the absorbing
+boundary and the true $u$ as boundary data:
+\begin{equation}\label{eq:exact}
+  u(x_i) = \E\big[u(X_\tau)\big] + \E\big[S_\tau\big],
+\end{equation}
+where $X_\tau$ is the exit point on $\partial D_e$ and $S_\tau$ the accumulated source and wall-flux contributions of part~2.
+This is exact (up to the $\varepsilon$-shell). It is the paper's construction, with the source and flux added.
+
+\subsection{Discretising the unknown boundary values}
+$u(X_\tau)$ is known only where $X_\tau$ lands on the box ($u=g$). On an interface we interpolate from that edge's nodes:
+\begin{equation}
+  u(z) = \sum_j w_j(z)\,u_j + \tau(z),
+\end{equation}
+with $\tau$ the interpolation error. Substituting into \eqref{eq:exact}:
+\begin{equation}\label{eq:system}
+  u_i = \sum_j P_{ij}\,u_j + b_i + \bar\tau_i,\qquad
+  P_{ij} = \E\big[w_j(X_\tau)\big],\quad
+  b_i = \E\big[g(X_\tau)\mathbf 1_{\text{box}} + S_\tau\big],\quad
+  \bar\tau_i = \E\big[\tau(X_\tau)\big].
+\end{equation}
+Dropping $\bar\tau$ and replacing expectations by sample means gives the system $(I-\hat P)\hat u=\hat b$, solved by sparse LU.
+The code checks that the residual is below $10^{-9}\times$ the solution scale and errors out otherwise.
+
+\begin{codebox}
+\code{crates/wods-solver/src/layout.rs}: \code{build\_spans} (nodes), \code{interpolate} (weights $w_j$),
+\code{DomainExitMap} (box exits give $g$ exactly, interface exits give weights). \code{lib.rs}: \code{solve\_system}
+(sparse LU with the residual check).
+\end{codebox}
+
+\subsection{Grid corners: the co-vertex domain}
+A grid vertex is an end node of four interface edges. It lies \emph{on} the outline of every co-edge domain touching it, so
+\eqref{eq:exact} cannot be applied to it from those. We give each interior vertex its own \emph{co-vertex domain}, the
+$2\times2$ tiles around it, where it is strictly inside.
+
+\begin{paperbox}[(corners and positivity)]
+The paper never needs vertex unknowns. It uses \emph{piecewise-constant panels}: each edge is split into $B$ panels with
+collocation points at the panel centres, and an exit is binned to the panel it lands in, $w_j(z)=\mathbf 1[z\in\Gamma_j]$.
+Panel centres are never on a corner, so the co-edge cover suffices. Binning also makes every row of $P$ a probability
+distribution ($P_{ij}\ge0$, row sum $\le 1$), so $P$ is the transition matrix of an absorbing Markov chain and
+$(I-P)^{-1}=N$, its fundamental matrix, exists whenever absorption is certain (Sec.~5.1). We gave that up for accuracy; see
+\cref{sec:cubic}.
+\end{paperbox}
+
+\section{How interpolation error propagates}
+
+Write $e=u^{\text{true}}-u^{\text{solved}}$ on the nodes (ignoring Monte Carlo noise). Subtracting the solved system from
+\eqref{eq:system} gives
+\begin{equation}\label{eq:amplify}
+  (I-P)\,e = \bar\tau \quad\Longrightarrow\quad e = (I-P)^{-1}\bar\tau .
+\end{equation}
+For a stochastic $P$, $(I-P)^{-1}=N$ has non-negative entries, and $(N\mathbf 1)_i$ is the expected number of interface
+visits of a walk started at node $i$ before it is absorbed on the box. So
+\begin{equation}
+  \abs{e_i} \le (N\mathbf 1)_i\,\max_j\abs{\bar\tau_j}:
+\end{equation}
+local interpolation errors are \emph{amplified by the number of interface crossings}. That number grows with the number of tiles
+between a node and the box, roughly like the square of that number for a random walk.
+
+\paragraph{Measured, with linear interpolation} (first version of the code, $3\times3$ tiles, Poisson problem
+$u=\sin\pi x\sin\pi y$, 16 seeds, 4096 walks per node). Mean node error:
+
+\begin{center}
+\begin{tabular}{@{}cccc@{}}
+\toprule
+node spacing $s$ & $1/12$ & $1/24$ & $1/48$ \\
+\midrule
+linear & $-8.98\pm0.63$ & $-3.57\pm0.67$ & $-1.56\pm0.53$ \quad ($\times10^{-3}$) \\
+cubic  & $-1.39\pm0.62$ & $-0.90\pm0.68$ & $-0.68\pm0.55$ \quad ($\times10^{-3}$) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent The linear chord lies below the concave solution on every edge ($\tau<0$), so $e$ in \eqref{eq:amplify} has one sign. A
+48-seed rerun of cubic at $s=1/24$ gave $+0.29\pm0.36\times10^{-3}$: no detectable bias.
+
+\section{Cubic interpolation}\label{sec:cubic}
+
+\subsection{The weights}
+On a span with nodes at parameters $t_0<\dots<t_{m-1}$, an exit at $t$ uses the four nearest nodes $t_a$ around it (fewer on
+short spans, window shifted to stay inside the span) and Lagrange weights
+\begin{equation}
+  w_a(t) = \prod_{b\neq a}\frac{t-t_b}{t_a-t_b}.
+\end{equation}
+They reproduce cubic polynomials in $t$ exactly, so for smooth $u$ the local error is $\tau = O(s^4\,\partial_t^4 u)$ instead
+of $O(s^2\,\partial_t^2u)$ for linear. Their sum is 1 (they reproduce constants), so each row of $P$ still sums to the
+probability of exiting on an interface.
+
+\textbf{Checked by:} \code{exit\_maps\_reproduce\_cubics} and \code{exit\_maps\_reproduce\_linear\_functions}
+(\code{crates/wods-solver/tests/layout.rs}).
+
+\subsection{What cubic weights cost}
+Lagrange weights are negative between interior nodes (for example, at the midpoint of the central interval the outer two
+weights are $-\frac1{16}$). So rows of $P$ are no longer probability distributions, and three things are lost:
+\begin{enumerate}
+  \item the Markov-chain reading of the system;
+  \item the guarantee that $I-P$ is invertible (the absorbing-chain argument needs $P\ge0$);
+  \item the bound $\abs{e_i}\le(N\mathbf 1)_i\max\abs{\bar\tau}$, which used $N\ge0$.
+\end{enumerate}
+
+\begin{gap}[G2: no invertibility guarantee for cubic $P$]
+A sufficient condition would be $\max_i\sum_j\abs{P_{ij}}<1$ on enough rows to reach the box, but negative weights can push
+$\sum_j\abs{P_{ij}}$ slightly above the probability of exiting on an interface. In practice every system so far has solved
+with residual below $10^{-9}$, and the error tests pass. \emph{Status:} \empirical. A cheap safeguard would be to log
+$\max_i\sum_j\abs{P_{ij}}$ at assembly time.
+\end{gap}
+
+\section{Walls on interfaces}
+
+Where a wall crosses an interface, the span ends at a node nudged \code{wall\_offset} off the wall. An exit landing between that
+node and the wall uses the node's value unchanged. This is a constant extrapolation with error
+$O(\code{wall\_offset}\cdot\abs{\nabla u}) \approx 10^{-6}\times$ diagonal $\times\abs{\nabla u}$, negligible. An exit that the
+closest-point projection places inside the building part of an edge (possible only within $\varepsilon$ of the junction) snaps
+to the nearest span end. Spans shorter than $2\,\code{wall\_offset}$ are dropped.
+
+\begin{paperbox}[(walls)]
+The paper masks panels whose collocation point lies within $\varepsilon$ of a wall, remaps hits on masked panels to the nearest
+valid panel, and renormalises rows to sum to 1. Its Appendix~E notes this can drop panels near fine features and introduce bias,
+and offers an alternative that keeps partially covered panels. Our span construction keeps every piece of an interface that
+lies in $\Omega$ and is longer than $2\,\code{wall\_offset}$.
+\end{paperbox}
+
+\section{Interior values}
+We evaluate a query point by running walks in its tile, with the tile outline absorbing and its values interpolated from the
+solved nodes. The paper instead tabulates a $B^2\times4B$ matrix per tile once, and evaluates by a matrix-vector product. Ours
+costs walks per query but needs no interior grid; the paper's is cheaper for dense output on a fixed grid.
+
+\section{Summary}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}Xl@{}}
+\toprule
+Statement & Status \\
+\midrule
+Interface identity \eqref{eq:exact} on co-edge and co-vertex domains & \proven{} (paper's App.~A) \\
+System \eqref{eq:system} and error propagation \eqref{eq:amplify} & \proven \\
+Amplification bound via expected visits (stochastic $P$ only) & \proven \\
+Cubic weights exact for cubics; error $O(s^4)$ for smooth $u$ & \proven; \tested \\
+Linear-interpolation bias, removed by cubic & \empirical{} (16 and 48 seeds) \\
+$I-P$ invertible with cubic weights (G2) & \empirical; no proof \\
+Wall-node constant hold, error $O(10^{-6}\abs{\nabla u}\,\text{diag})$ & \proven \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\end{document}

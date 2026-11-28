@@ -1,0 +1,148 @@
+\input{preamble}
+\title{EllipticWind math walkthrough\\[2pt]\large Part 5: The gradient estimator and mirror balls}
+\date{28 November 2026 \quad (code at commit \code{80d1209})}
+\begin{document}
+\maketitle
+
+\noindent For potential flow the velocity is $\nabla\varphi$, so we need $\nabla u(x)$, not just $u(x)$. Differentiating point estimates
+by finite differences would divide Monte Carlo noise by a small step. Instead we differentiate the \emph{representation}.
+
+\begin{paperbox}
+The paper computes values only. Gradients and mirror balls are our addition.
+\end{paperbox}
+
+\tableofcontents
+
+\section{Differentiating the disc representation}
+
+Fix a disc $B=B(x_0,R)$ that contains no boundary. For $x$ near $x_0$, use the disc's Green's function with pole at $x$ (not at
+the centre):
+\begin{equation}
+  u(x) = \oint_{\partial B} P_B(x,y)\,u(y)\dd\ell(y) + \int_B G_B(x,y) f(y)\dd y,\qquad
+  P_B(x,y) = \frac{R^2-\abs{x-x_0}^2}{2\pi R\,\abs{x-y}^2}.
+\end{equation}
+Differentiate at $x=x_0$. With $\nu=(y-x_0)/R$ the unit outward direction,
+\begin{equation}
+  \nabla_x P_B(x_0,y) = \frac{R^2}{2\pi R}\cdot\frac{2(y-x_0)}{R^4} = \frac{\nu}{\pi R^2},
+\end{equation}
+so the boundary term gives
+\begin{equation}\label{eq:grad-boundary}
+  \oint_{\partial B}\frac{\nu}{\pi R^2}\,u(y)\dd\ell = \frac{2}{R}\cdot\frac{1}{2\pi}\int_0^{2\pi}u(x_0+R\nu)\,\nu\dd\theta
+  = \frac2R\,\E_\nu\big[u(x_0+R\nu)\,\nu\big].
+\end{equation}
+
+\paragraph{The source term.} The disc's Green's function is
+$G_B(x,y)=\frac{1}{2\pi}\big[\ln\frac{1}{\abs{x-y}} + \ln\frac{\abs{y-x_0}\,\abs{x-y^*}}{R}\big]$ with $y^* = x_0+R^2\frac{y-x_0}{\abs{y-x_0}^2}$.
+At $x=x_0$:
+\begin{equation}
+  \nabla_x G_B(x_0,y) = \frac{1}{2\pi}\Big(\frac{y-x_0}{\abs{y-x_0}^2} - \frac{y-x_0}{R^2}\Big).
+\end{equation}
+In polar coordinates $y=x_0+\rho e$ the integrand times the area element is $\frac{1}{2\pi}\big(1-\frac{\rho^2}{R^2}\big)e\,f\dd\rho\dd\theta$,
+which is bounded. Drawing $\theta$ uniformly and $\rho$ uniform on $[0,R]$ gives the one-sample estimate
+$R\big(1-\rho^2/R^2\big)\,f(y)\,e$.
+
+\section{Antithetic pairs}
+
+Every sample uses $\nu$ and $-\nu$:
+\begin{equation}\label{eq:antithetic}
+  \widehat{\nabla u} = \frac{u(x_0+R\nu) - u(x_0-R\nu)}{R}\,\nu
+  \;+\; R\Big(1-\frac{\rho^2}{R^2}\Big)\frac{f(x_0+\rho e)-f(x_0-\rho e)}{2}\,e .
+\end{equation}
+Both are unbiased because $\nu\mapsto-\nu$ preserves the uniform distribution. The constant part of $u$ cancels exactly, so a
+linear $u$ is recovered from the two sphere values alone. Each $u(x_0\pm R\nu)$ is itself estimated by a full walk (parts~1--2), in
+the tiled solver with exits interpolated from the solved nodes (part~3).
+
+\paragraph{Noise.} With walk noise $\sigma_w$ on each sphere value, a sample has noise about $\sqrt2\,\sigma_w/R$. So the gradient's
+standard error scales like $1/R$, and $R$ is limited by the nearest boundary, walls included. This is why velocities next to
+walls are noisy.
+
+\begin{codebox}
+\code{crates/wods-mc/src/gradient.rs}: \code{estimate\_gradient\_row}. In the tiled solver (\code{TiledSolver::gradient}), each query
+uses the $3\times3$-tile block around its tile, so tile edges are at least one tile away.
+\end{codebox}
+
+\section{Mirror balls}
+
+\subsection{The reflection principle}
+Let $W$ be a straight wall segment on the line $L$, with unit normal $n$ pointing into the street. Let $T$ be harmonic on the
+street side of $L$ near $W$ with $\partial T/\partial n = 0$ on $W$. Define the even reflection
+\[
+  \tilde T(y) = \begin{cases} T(y) & (y-a)\cdot n\ge 0\\ T(\mathcal R y) & (y-a)\cdot n<0\end{cases},
+  \qquad \mathcal R y = y - 2\big((y-a)\cdot n\big)n,
+\]
+with $a$ a point of $L$.
+
+\begin{proposition}[Schwarz reflection, Neumann form]\label{prop:schwarz}
+If $T$ is harmonic in $B^+=B(x_0,R)\cap\{(y-a)\cdot n>0\}$, continuously differentiable up to $L\cap B$ with
+$\partial_nT=0$ there, and $L\cap B\subset W$, then $\tilde T$ is harmonic in the whole disc $B(x_0,R)$.
+\end{proposition}
+\begin{proof}[Sketch]
+On each side $\tilde T$ is harmonic (reflection is an isometry). Across $L$ the values agree and both one-sided normal derivatives
+are zero, so $\tilde T$ is $C^1$ across $L$. A $C^1$ function that is harmonic on both sides of a line is weakly harmonic across it
+(integrate by parts against a test function; the jump terms vanish), hence harmonic by Weyl's lemma.
+\end{proof}
+
+Then the gradient formula \eqref{eq:grad-boundary} applies to $\tilde T$ on the larger disc, with any sphere point beyond $L$
+replaced by its mirror image, which lies in the street.
+
+\subsection{Which radius is valid}
+The code takes $W$ = the wall segment nearest to $x_0$, provided the nearest point is inside the segment (not a corner), and
+\begin{equation}
+  R = \min\big(\underbrace{\sqrt{d^2 + s_{\min}^2}}_{\text{chord stays inside } W},\
+  \underbrace{\operatorname{dist}(x_0,\ \GN\setminus W)\big|_{\text{street side}}}_{\text{no other wall}},\
+  \underbrace{d_D(x_0)}_{\text{no absorbing edge}}\big),
+\end{equation}
+where $d$ is the distance to $L$ and $s_{\min}$ the distance from the foot point to the nearer end of $W$.
+
+\begin{lemma}[The reflected cap needs no separate check]
+For $p$ on the street side, $\abs{p-x_0}\le\abs{p-\mathcal Rx_0}$. Hence the mirror image of the far cap of $B(x_0,R)$ lies in
+$B(x_0,R)$ on the street side, where the conditions above already exclude other boundaries.
+\end{lemma}
+\begin{proof}
+$p$ and $x_0$ are on the same side of $L$ and $\mathcal R x_0$ on the other, so $p$ is at least as close to $x_0$ as to its
+reflection. If $p=\mathcal Ry$ with $\abs{y-x_0}\le R$, then $\abs{p-x_0}\le\abs{p-\mathcal Rx_0}=\abs{y-x_0}\le R$.
+\end{proof}
+
+\subsection{When the condition $\partial_nT=0$ holds}
+For $u=\varphi$ with zero-flux walls, $T=\varphi$. For the disturbance $u=\psi$ with flux $h=-U\cdot n$ (part~6), set
+$T=\psi+U\cdot y$: then $\partial_nT = -U\cdot n + U\cdot n = 0$. The code takes an \emph{offset} $c$, uses $T=u+c\cdot y$, and returns
+$\nabla u = \nabla T - c$. With a source term the reflection would need $f$ to be reflected too, so mirror balls are disabled when
+$f\neq0$.
+
+\begin{assumption}[A6: the caller's promise]
+\code{mirror = Some(c)} asserts $\partial_n(u+c\cdot y)=0$ on \emph{every} wall. The code cannot check this; a wrong $c$ silently
+biases every mirrored cell. In \code{wods urban}, $c=U$ for the disturbance and $c=0$ for the direct model, matching the flux
+each sets.
+\end{assumption}
+
+\subsection{Measured}
+Exact solution $\cosh(\pi x)\cos(\pi y)$ in a channel with walls at $y=0,1$: near the walls the mirror radius was $3$--$12\times$
+the plain one, $\sigma$ fell $4$--$14\times$, and estimates stayed within about $1.3\sigma$
+(\code{mirror\_ball\_near\_a\_straight\_wall}, \code{tests/gradient.rs}). On the Helsinki district the typical gain next to walls was
+only $1.6\times$: real façades are short (median edge 4\,m) and full of corners, which cap the chord.
+
+\begin{finding}[F1 reaches gradients too]
+The sphere values $u(x_0\pm R\nu)$ in \eqref{eq:antithetic} come from walks. With wall flux (the disturbance model), those walks
+carry the visibility bias of part~2, finding F1. So the published Helsinki velocities inherit it; fixing F1 fixes both.
+\end{finding}
+
+\section{Summary}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}Xl@{}}
+\toprule
+Statement & Status \\
+\midrule
+Gradient of the disc representation, \eqref{eq:grad-boundary} and source term & \proven \\
+Antithetic estimator unbiased; constant part cancels & \proven; \tested \\
+Standard error $\propto 1/R$ & \proven{} (scaling) \\
+Schwarz reflection for Neumann walls (\cref{prop:schwarz}) & \proven{} (sketch, standard) \\
+Validity conditions; reflected cap covered & \proven \\
+Offset $c$ makes $\partial_nT=0$ (A6) & caller's responsibility \\
+Mirror gain on real footprints $\approx1.6\times$ & \empirical \\
+Inherits F1 through its walks & \open{} (fixed with F1) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\end{document}

@@ -1,0 +1,259 @@
+\input{preamble}
+\title{EllipticWind math walkthrough\\[2pt]\large Part 1: The Walk on Stars estimator}
+\date{28 November 2026 \quad (code at commit \code{80d1209})}
+\begin{document}
+\maketitle
+
+\noindent This is the first of six parts. Each part derives one piece of the solver, separates what is
+\emph{derived}, \emph{assumed}, \emph{cited} or merely \emph{observed in tests}, and lists open gaps.
+Throughout, ``the paper'' means \paperref.
+
+\tableofcontents
+
+\section{The problem}
+
+Let $\Omega\subset\R^2$ be bounded, with boundary split into an absorbing part $\GD$ (the outer box, and in a tiled
+solve the tile edges) and reflecting walls $\GN$. We solve
+\begin{equation}\label{eq:bvp}
+  -\Delta u = f \ \text{in } \Omega,\qquad
+  u = g \ \text{on } \GD,\qquad
+  \frac{\partial u}{\partial n} = h \ \text{on } \GN,
+\end{equation}
+where $n$ is the unit normal pointing \emph{out of} $\Omega$, i.e.\ into the building. This part treats $f=0$, $h=0$;
+part~2 adds both terms.
+
+\begin{assumption}[A1: some absorbing boundary]
+$\GD\neq\emptyset$. With walls only, $u$ is determined up to a constant and walks never terminate.
+\emph{Status:} \enforced{} (\code{Problem::new} returns \code{McError::NoDirichlet}).
+\end{assumption}
+
+\begin{assumption}[A2: polygonal walls]
+$\GN$ is a finite union of straight segments. ``Smooth boundary point'' below means a point in the relative interior of a
+segment; vertices form a set of length measure zero.
+\end{assumption}
+
+\section{One step in a disc}
+
+Let $B=B(x,r)\subset\Omega$. The Green's function of the disc with pole at its centre is
+\begin{equation}
+  G_B(x,y) = \frac{1}{2\pi}\ln\frac{r}{\abs{y-x}},\qquad -\Delta_y G_B(x,\cdot)=\delta_x,\qquad G_B=0 \text{ on }\partial B .
+\end{equation}
+Green's second identity on $B$ applied to $u$ and $G_B(x,\cdot)$ gives
+\begin{equation}\label{eq:green-disc}
+  u(x) = \oint_{\partial B} P_B(x,y)\,u(y)\dd\ell(y) + \int_B G_B(x,y)\,f(y)\dd y,
+  \qquad P_B := -\frac{\partial G_B}{\partial n_y}.
+\end{equation}
+On the circle, $-\partial_{n_y}G_B = \frac{1}{2\pi}\frac{(y-x)\cdot n_y}{\abs{y-x}^2} = \frac{1}{2\pi r}$, a constant. With $f=0$,
+\eqref{eq:green-disc} is the mean-value property: $u(x)$ is the average of $u$ over the circle.
+
+\paragraph{Estimator (Walk on Spheres).} Draw $Y$ uniformly on $\partial B$; then $\E[u(Y)]=u(x)$. Since $u(Y)$ is unknown,
+repeat from $Y$ with $r=\operatorname{dist}(Y,\GD)$. Stop when the walker is within $\varepsilon$ of $\GD$ and return $g$ at the
+closest boundary point $p$.
+
+\paragraph{Why the walk is unbiased.} The paper's Appendix~A gives the argument we rely on: each step satisfies
+$\E[u(X_{k+1})\mid X_k]=u(X_k)$, so $u(X_k)$ is a martingale; optional stopping at the exit time $T$ gives
+$u(x_0)=\E[u(X_T)]$. This needs $u$ bounded and $T$ integrable; for Walk on Spheres in 2D with the $\varepsilon$-shell,
+$\E[T]=O(\log 1/\varepsilon)$ (Binder and Braverman 2012, cited by the paper).
+
+\paragraph{The $\varepsilon$-shell bias.} At the stop, $\abs{u(X_T)-g(p)}\le \varepsilon\max\abs{\nabla u}$, so the bias is
+$O(\varepsilon\abs{\nabla u})$. We use $\varepsilon = 10^{-4}\times$ a length scale chosen by the caller; in the tiled solver
+and the CLI this is the diagonal of the whole box.
+
+\begin{paperbox}
+The paper rescales $\varepsilon$ per tile ($\varepsilon/T$ for a $T\times T$ tiling) so that small tiles still resolve
+sub-tile detail. We use one $\varepsilon$ per \code{Boundary}, scaled by the diagonal of \emph{that} boundary's box:
+\code{WalkConfig::for\_scale(scale)} with the scale passed by the caller. In the tiled solver this is the global domain's
+diagonal (\code{lib.rs}, \code{SolverConfig}), not the tile's. For the three-building scene (diagonal $\approx 270$\,m,
+tiles of 20\,m) that is $\varepsilon\approx 2.7$\,cm, small against the tile, so the difference is harmless there; for
+very fine tilings it would not be.
+\end{paperbox}
+
+\section{Walls: from discs to stars}
+
+Near a wall a disc must shrink to the wall distance, so Walk on Spheres crawls. Walk on Stars (Sawhney et al.\ 2023)
+instead uses a region that may touch walls.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[scale=1.15]
+  % disc and visible region
+  \fill[blue!6] (0,0) circle (2.2);
+  % hidden wedges: behind the building's top and bottom faces, inside the disc
+  \fill[pattern=north east lines,pattern color=red!60!black] (0.7,0.9) -- (1.351,1.736) arc[start angle=52.1,end angle=24.15,radius=2.2] -- cycle;
+  \fill[pattern=north east lines,pattern color=red!60!black] (0.7,-0.6) -- (1.670,-1.432) arc[start angle=-40.6,end angle=-15.85,radius=2.2] -- cycle;
+  \draw[blue!50!black,thick] (0,0) circle (2.2);
+  % building
+  \fill[gray!35] (0.7,-0.6) rectangle (3.4,0.9);
+  \draw[thick] (0.7,-0.6) rectangle (3.4,0.9);
+  % shadow edges (dashed)
+  \draw[red!70!black,dashed,thick] (0.7,0.9) -- (1.351,1.736);
+  \draw[red!70!black,dashed,thick] (0.7,-0.6) -- (1.670,-1.432);
+  % x and rays
+  \fill (0,0) circle (1.5pt) node[below left] {$x$};
+  \draw[-{Stealth}] (0,0) -- (0.7,0.2);
+  \node[font=\scriptsize,anchor=south] at (0.25,0.12) {first hit};
+  \draw[-{Stealth}] (0,0) -- (-1.56,1.56);
+  % silhouette corners
+  \fill[red!70!black] (0.7,0.9) circle (2pt) node[above left,font=\scriptsize] {silhouette};
+  \fill[red!70!black] (0.7,-0.6) circle (2pt) node[below left,font=\scriptsize] {silhouette};
+  \node[font=\small,blue!50!black] at (-1.25,-1.55) {$B(x,r)$};
+  \draw[->,red!60!black] (2.75,2.05) node[right,font=\scriptsize,align=left] {in $B\cap\Omega$ but hidden\\(shadow edge dashed)} -- (1.55,1.3);
+  \draw[->,red!60!black] (2.75,-1.85) -- (1.85,-1.0);
+\end{tikzpicture}
+\caption{If the disc contains silhouette corners (red), the part of $B\cap\Omega$ behind the building is not visible from
+$x$. The visible region then has \emph{shadow edges} (dashed) lying inside $\Omega$, where $u$ and $\partial u/\partial n$ are
+unknown. Walk on Stars avoids this by shrinking $r$ below the distance to the nearest silhouette point.}
+\label{fig:shadow}
+\end{figure}
+
+\subsection{The star-shaped region}
+
+Define the \emph{visible region}
+\begin{equation}
+  \St(x,r) := \{\, y\in B(x,r) : \text{the open segment } (x,y) \text{ does not meet } \GN \,\},
+\end{equation}
+which is star-shaped with respect to $x$ by construction. Its boundary consists of circle arcs, the walls that $x$ sees,
+and possibly \emph{shadow edges}: radial segments where the first-hit distance along a ray jumps
+(\cref{fig:shadow}).
+
+\begin{proposition}[Representation on a star]\label{prop:star}
+Suppose $\St(x,r)$ has no shadow edges and contains no point of $\GD$. Then
+\begin{equation}\label{eq:wost}
+  \alpha(x)\,u(x) = \int_{\partial\St} P_B(x,y)\,u(y)\dd\ell(y)
+  + \int_{\partial\St\cap\GN} G_B(x,y)\,h(y)\dd\ell(y)
+  + \int_{\St} G_B(x,y)\,f(y)\dd y,
+\end{equation}
+with $\alpha(x)=1$ if $x$ is interior and $\alpha(x)=\tfrac12$ if $x$ is a smooth point of $\GN$. The kernel is the
+\emph{disc's} $G_B$, not the star's.
+\end{proposition}
+
+\begin{proof}[Derivation]
+Green's second identity on $\St$ with $v=G_B(x,\cdot)$ (excising a small disc around $x$ when $x$ is interior, or a half
+disc when $x$ is a smooth wall point; this produces the factor $\alpha$):
+\[
+  \int_{\St}\big(u\,\Delta v - v\,\Delta u\big) = \int_{\partial\St}\Big(u\,\frac{\partial v}{\partial n} - v\,\frac{\partial u}{\partial n}\Big),
+\]
+with $n$ outward from $\St$. Using $-\Delta v=\delta_x$ and $-\Delta u=f$ and rearranging,
+$\alpha u(x) = \int_{\partial\St} P_B\,u + \int_{\partial\St} G_B\,\partial_n u + \int_{\St} G_B f$.
+On circle arcs $G_B=0$. On wall pieces, $n$ outward from $\St$ equals $n$ outward from $\Omega$, so $\partial_n u=h$.
+Shadow edges would contribute $\int G_B\,\partial_n u$ and $\int P_B u$ with \emph{unknown} $u,\partial_n u$ in the interior of
+$\Omega$, which no estimator samples; that is why they must be absent.
+\end{proof}
+
+\noindent The sign of the wall term is $+G_B h$ with $n$ pointing out of $\Omega$. Part~2 returns to this sign and to the
+fact that only walls on $\partial\St$, i.e.\ \emph{visible} walls, appear in \eqref{eq:wost}.
+
+\subsection{The key identity: the Poisson kernel is the angle}
+
+For any boundary element $\dd\ell$ at $y$ with normal $n_y$ (outward from $\St$),
+\begin{equation}\label{eq:angle}
+  P_B(x,y)\dd\ell(y) = \frac{1}{2\pi}\,\frac{(y-x)\cdot n_y}{\abs{y-x}^2}\dd\ell(y) = \frac{\dd\theta}{2\pi},
+\end{equation}
+the angle that $\dd\ell$ subtends at $x$. This holds on arcs and on walls alike. Because $\St$ is star-shaped, every
+direction $\theta$ leaves $\St$ exactly once, at $y(\theta)$, so
+\begin{equation}
+  \int_{\partial\St} P_B\,u\dd\ell = \frac{1}{2\pi}\int u\big(y(\theta)\big)\dd\theta,
+\end{equation}
+where the integral runs over the directions in which $x$ sees into $\St$: the full circle for interior $x$, the half circle
+facing into $\Omega$ for a smooth wall point.
+
+\subsection{The sampling rule and its weight}
+
+\begin{center}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+walker & directions & $\alpha$ & pdf of $\theta$ & weight on $u(y(\theta))$ \\
+\midrule
+interior & full circle & $1$ & $1/2\pi$ & $\dfrac{1}{\alpha}\cdot\dfrac{1/2\pi}{1/2\pi} = 1$ \\[6pt]
+on a wall & half circle & $\tfrac12$ & $1/\pi$ & $\dfrac{1}{\alpha}\cdot\dfrac{1/2\pi}{1/\pi} = 1$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent So the step is: draw a uniform direction (over the half circle if on a wall), cast a ray to distance $r$, and move to
+the first wall hit or to the circle. No weights. Part~2 adds the two remaining terms of \eqref{eq:wost}.
+
+\begin{codebox}
+\code{crates/wods-mc/src/walk.rs}: \code{sample\_direction} (line 124) draws the direction; \code{first\_passage}
+(line 170) performs the ray step, sets the walker's wall (normal, segment) after a hit, and stops at the $\varepsilon$-shell
+(line 191).
+\end{codebox}
+
+\section{Choosing the radius}
+
+The code uses
+\begin{equation}\label{eq:radius}
+  r = \min\big(d_D(x),\ \max(d_S(x),\ r_{\min})\big)
+\end{equation}
+where $d_D$ is the distance to $\GD$ and $d_S$ the distance to the nearest \emph{silhouette point} of $\GN$ seen from $x$.
+For polygons, a vertex is a silhouette point when one incident edge faces $x$ and the other faces away.
+
+\begin{assumption}[A3: silhouette criterion]
+If $B(x,r)$ contains no silhouette point, $\St(x,r)$ has no shadow edges.
+\emph{Status:} \cited{} (Sawhney et al.\ 2023, the central lemma of Walk on Stars). The intuition is that, as the ray
+direction sweeps, the first-hit point can jump from one wall to a wall behind it only where visibility switches, which
+is exactly at silhouette points. I have not re-proved it.
+\end{assumption}
+
+\begin{lemma}[Shrinking is safe]\label{lem:shrink}
+If $\St(x,r)$ has no shadow edges, neither has $\St(x,r')$ for $r'<r$.
+\end{lemma}
+\begin{proof}
+$\St(x,r') = \St(x,r)\cap B(x,r')$. The first-hit distance along each ray is unchanged or capped at $r'$; a jump of the
+capped function would need a jump of the uncapped one below $r'$.
+\end{proof}
+\noindent So when in doubt the code may shrink $r$; it must never enlarge it past a silhouette.
+
+\subsection{How this went wrong before, and the rules now}
+
+All three past failures were shadow edges.
+
+\begin{enumerate}
+  \item \textbf{Convex corners of the wall the walker stands on.} A walker on edge $e$ could not tell which side of $e$ it
+    was on, and treated $e$'s corners as non-silhouettes. Beyond a convex corner the line of $e$ is a shadow edge: 19$\sigma$
+    bias on the cylinder. Rule now: resolve the side using the wall's inward normal; convex corners are silhouettes, concave
+    corners are not. Test \code{point\_on\_convex\_edge\_sees\_its\_corners}.
+  \item \textbf{Ambiguous side without a normal} (a point $10^{-10}$ off a wall). Same bias. Rule now: an ambiguous vertex
+    counts as a silhouette, which \cref{lem:shrink} makes always valid (\code{boundary.rs}, line 306). Tests
+    \code{ambiguous\_side\_counts\_as\_silhouette}, \code{start\_just\_off\_a\_wall\_does\_not\_leak}.
+  \item \textbf{Walkers passing through walls.} A minimum hit distance let rays slip through the adjacent wall at concave
+    corners, putting walkers inside buildings. Rule now: skip only the segment the walker stands on. Test
+    \code{ray\_from\_a\_wall\_sees\_an\_adjacent\_wall\_at\_any\_distance}.
+\end{enumerate}
+
+\begin{gap}[G1: the minimum star radius]
+When $d_S<r_{\min}$, \eqref{eq:radius} still uses $r_{\min}$ ($10^{-4}\times$ diagonal). That disc may contain a silhouette,
+so $\St$ may have shadow edges: exactly the biased case above. The clamp exists so walks do not stall near corners. Its bias
+has never been measured in isolation. It matters most where edges are short, as in the Helsinki footprints (median edge
+4\,m, many under 0.5\,m).
+\emph{One data point so far} (part~2, finding F1): on the thin-slab manufactured solution, shrinking $r_{\min}$ from $10^{-4}$ to
+$10^{-7}$ times the diagonal changed the estimate by $4\times10^{-4}$, within noise ($\sigma\approx0.017$). \emph{Still to do:} the
+same comparison on the three-building scene, whose footprints have many short edges.
+\end{gap}
+
+\section{Summary}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}Xl@{}}
+\toprule
+Statement & Status \\
+\midrule
+Mean-value step and its unbiasedness (martingale, optional stopping) & \proven, as in the paper's App.\ A \\
+$\E[T]=O(\log 1/\varepsilon)$ for the $\varepsilon$-shell & \cited \\
+$\varepsilon$-shell bias $O(\varepsilon\abs{\nabla u})$ & \proven \\
+Representation on a star, \eqref{eq:wost}, including $\alpha=\tfrac12$ & \proven \\
+Poisson kernel $=$ angle, \eqref{eq:angle}; hence weight-1 sampling & \proven \\
+Silhouette-free disc $\Rightarrow$ no shadow edges (A3) & \cited \\
+Shrinking keeps validity (\cref{lem:shrink}) & \proven \\
+$\GD\neq\emptyset$ (A1) & \enforced \\
+Minimum star radius clamp (G1) & \open \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Tests.} \code{crates/wods-mc/tests/analytic.rs}: \code{wos\_laplace\_unit\_square} (line 34),
+\code{error\_shrinks\_like\_one\_over\_sqrt\_n} (63), \code{wost\_flow\_past\_cylinder} (114),
+\code{neumann\_wall\_changes\_the\_answer} (134), \code{start\_just\_off\_a\_wall\_does\_not\_leak} (149); and the boundary tests
+named above in \code{crates/wods-geom/src/boundary.rs}.
+
+\end{document}

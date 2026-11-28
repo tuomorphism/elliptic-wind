@@ -1,0 +1,112 @@
+\input{preamble}
+\title{EllipticWind math walkthrough\\[2pt]\large Part 6: The disturbance split $\varphi = U\cdot x + \psi$}
+\date{28 November 2026 \quad (code at commit \code{80d1209})}
+\begin{document}
+\maketitle
+
+\noindent The wind model is two-dimensional potential flow: a uniform stream $U$ past buildings. This part states the model, derives
+the disturbance formulation the solver actually uses, and explains why it reduces noise.
+
+\begin{paperbox}
+The paper solves for the field itself, with $f=h=0$. The disturbance formulation needs a non-zero wall flux, which is our
+extension (part~2).
+\end{paperbox}
+
+\tableofcontents
+
+\section{The model}
+
+\begin{assumption}[A7: potential flow]
+The flow is steady, inviscid, incompressible and irrotational in the horizontal plane, so $\mathbf v=\nabla\varphi$ with
+$\Delta\varphi=0$. Walls are impermeable: $\partial\varphi/\partial n = 0$. Far away the wind is uniform, imposed as $\varphi=U\cdot x$ on
+the outer box.
+\emph{What this leaves out:} viscosity, separation and wakes behind buildings, turbulence, and the vertical dimension (building
+heights). Potential flow is symmetric front to back around each building; real wind is not. The spec rules out a
+Navier--Stokes solver for v1.
+\end{assumption}
+
+\paragraph{Circulation.} Around each building the domain is multiply connected, and 2D potential flow admits a free circulation
+per building (a multi-valued $\varphi$). Because we solve for a single-valued $\varphi$ with Dirichlet data on the box, every
+circulation is zero. This is a modelling choice: no lift on any building. It is the natural one without a Kutta-type condition.
+
+\section{The split}
+
+Write $\varphi = U\cdot x + \psi$. Since $U\cdot x$ is harmonic,
+\begin{equation}\label{eq:psi}
+  \Delta\psi = 0 \ \text{in }\Omega,\qquad
+  \psi = g - U\cdot x \ \text{on } \GD,\qquad
+  \frac{\partial\psi}{\partial n} = -U\cdot n \ \text{on } \GN .
+\end{equation}
+For the uniform-wind box $g=U\cdot x$, so $\psi=0$ on the box. Velocity is $\mathbf v = U+\nabla\psi$ and potential $U\cdot x+\psi$.
+The problems for $\varphi$ and $\psi$ are equivalent: the same solution, written differently.
+
+\begin{codebox}
+\code{crates/wods-cli/src/urban.rs}: the disturbance is the default (\code{--direct} solves $\varphi$). The scene sets
+\code{dirichlet = 0} and \code{flux = $-U\cdot n$}; \code{Model::velocity} adds $U$ back; mirror balls use offset $c=U$
+(part~5).
+\end{codebox}
+
+\section{Why the split reduces noise}
+
+A walk's value is its exit value plus the interior contributions it collects (part~2). In a tile or patch of size $\ell$:
+\begin{itemize}
+  \item \textbf{Direct $\varphi$.} Exit values are $\varphi$ on the patch outline, which varies by about $\abs U\ell$ across it. The walk
+        variance is of order $(\abs U\ell)^2$, even far from any building.
+  \item \textbf{Disturbance $\psi$.} Exit values are $\psi$, which is zero on the box and decays away from buildings (like
+        $\abs U a^2/r$ around a cylinder of radius $a$). Flux contributions are of order $\abs U\cdot(\text{star radius})$ per step,
+        and only near walls.
+\end{itemize}
+The second has far smaller spread wherever $\psi$ is small, which is most of the street area. The gradient estimator (part~5)
+divides this noise by the ball radius, so the gain carries over to velocities.
+
+\paragraph{Measured (same walks, same cells).}
+\begin{center}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+case & $\sigma$ direct & $\sigma$ disturbance & ratio \\
+\midrule
+cylinder, tiled, 4 test points (velocity) & -- & -- & $3.95\times$ \\
+Helsinki district, street cells (velocity, median) & 0.436\,m/s & 0.156\,m/s & $2.8\times$ \\
+Helsinki district, interface nodes (median) & 3.6 & 1.6 & $2.2\times$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\noindent A ratio of $2.8$ in $\sigma$ means about $8\times$ fewer walks for the same error.
+
+\section{Consequences of finding F1}
+
+The disturbance model is exactly the case F1 (part~2) affects: every wall carries the flux $-U\cdot n$, and hidden back faces add
+contributions of the opposite sign to the visible front face. So:
+\begin{itemize}
+  \item the published Helsinki fields (district and three-building scenes) carry an unmeasured bias near thin, elongated buildings;
+  \item the noise comparison above is unaffected in kind (both models' variances are real), but the disturbance \emph{values} need
+        re-checking after the fix;
+  \item the tiled cylinder tests passed because a circle has no hidden walls inside any valid disc.
+\end{itemize}
+
+\begin{gap}[G3: no reference solution for the urban scenes]
+Every check of the Helsinki runs so far is internal: divergence, vorticity, the wall-normal fraction, streamlines not hitting
+walls, and agreement between the direct and disturbance models. None compares with an independent solver. After fixing F1, a
+finite-difference or finite-element potential-flow solve of the three-building scene would give a reference to measure the
+actual error against.
+\end{gap}
+
+\section{Summary}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}Xl@{}}
+\toprule
+Statement & Status \\
+\midrule
+Potential-flow model and its omissions (A7) & assumption, stated \\
+Zero circulation from a single-valued $\varphi$ & \proven{} (by construction) \\
+Disturbance problem \eqref{eq:psi} equivalent to the direct one & \proven \\
+Variance argument (scale $\abs U\ell$ vs.\ local $\psi$) & heuristic; \empirical{} ratios $2.2$--$3.95\times$ \\
+Affected by F1 (flux visibility) & \open{} (fix with F1, then re-run) \\
+Independent reference for urban scenes (G3) & \open \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\end{document}

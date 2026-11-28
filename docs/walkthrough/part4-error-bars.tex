@@ -1,0 +1,121 @@
+\input{preamble}
+\title{EllipticWind math walkthrough\\[2pt]\large Part 4: Error bars from replicates}
+\date{28 November 2026 \quad (code at commit \code{80d1209})}
+\begin{document}
+\maketitle
+
+\noindent The interface solve $\hat u = (I-\hat P)^{-1}\hat b$ is a nonlinear function of Monte Carlo estimates. This part
+derives how the code attaches a standard error to each solved node and to each query point, and what that error does and does
+not account for.
+
+\begin{paperbox}
+The paper does not report error bars on solved values; it measures accuracy against references (RMSE). Everything here is our
+addition.
+\end{paperbox}
+
+\tableofcontents
+
+\section{Replicates}
+
+For every node row, the $n_{\text{tot}}$ walks are split into $R$ independent batches (\emph{replicates}, $R=8$) of $n$ walks
+each, using disjoint random streams. Each replicate $r$ gives its own estimates $(\hat P_r,\hat b_r)$. Define
+\[
+  \bar P = \frac1R\sum_r \hat P_r,\qquad \bar b = \frac1R\sum_r\hat b_r,\qquad
+  \bar u = (I-\bar P)^{-1}\bar b \ \ \text{(reported value)},\qquad
+  u_r = (I-\hat P_r)^{-1}\hat b_r .
+\]
+
+\section{Linearisation}
+
+Let $F(P,b)=(I-P)^{-1}b$ and $N=(I-P)^{-1}$ at the true $(P,b)$. For small perturbations,
+\begin{equation}\label{eq:lin}
+  F(P+\delta P,\ b+\delta b) = u + N(\delta b + \delta P\,u) + O(\norm{\delta}^2).
+\end{equation}
+Since $\delta\bar P=\frac1R\sum_r\delta P_r$ and likewise for $b$, the first-order terms give
+\begin{equation}
+  \bar u - u \approx \frac1R\sum_r (u_r-u),\qquad
+  \operatorname{Var}(\bar u_i) \approx \frac{\operatorname{Var}(u_{r,i})}{R}.
+\end{equation}
+The code estimates $\operatorname{Var}(u_{r,i})$ by the sample variance $s_i^2$ of the $R$ replicate solutions and reports
+\begin{equation}
+  \sigma_i = s_i/\sqrt R .
+\end{equation}
+
+\begin{assumption}[A4: noise small against conditioning]
+\eqref{eq:lin} needs $\norm{N}\,\norm{\delta P_r}$ small: replicate noise must be small compared with how close $I-P$ is to
+singular. With $n=256$ walks per replicate and the tile counts used so far, replicate solutions spread by about
+$10^{-2}$ on values of order 1 (node $\sigma\approx4\times10^{-3}$ on the Poisson test, times $\sqrt8$), so this holds
+comfortably. It would fail for very few walks or very many tiles.
+\end{assumption}
+
+\section{What the error bar does not include}
+
+\begin{finding}[F2: an overstatement in the code's documentation]
+The module docs of \code{crates/wods-solver/src/lib.rs} say the replicate spread ``captures the nonlinear effect of noise in
+$P$ on the solve, which a per-row variance would miss''. Half of that is right. The spread does reflect how noise in $P$
+propagates through $(I-P)^{-1}$, including correlations between rows, which a per-row variance would miss. It does
+\emph{not} capture the second-order \emph{bias}: $\E[\bar u]-u = O(1/(Rn))$ from the $O(\norm\delta^2)$ term in \eqref{eq:lin}.
+That bias is a separate, unreported error. The comment should be corrected.
+\end{finding}
+
+\paragraph{How large is the bias?} During development we varied the walks per replicate on the $3\times3$ Poisson problem (16
+seeds). The mean node error was $-5.06\pm1.53$, $-4.01\pm1.06$ and $-3.69\pm0.39$ ($\times10^{-3}$) for $n=64,256,1024$. An
+$O(1/n)$ bias would have shrunk about $16\times$ over that range; it did not. That residual turned out to be interpolation bias
+(part~3), and after switching to cubic, a 48-seed check found no bias. So the second-order bias is below the measurement
+resolution of about $4\times10^{-4}$ there. \emph{Status:} \empirical.
+
+Also not included: interpolation error ($\bar\tau$, part~3), the $\varepsilon$-shell bias (part~1), the minimum-star-radius bias
+(part~1, G1) and the wall-flux visibility bias (part~2, F1). The error bar is a Monte Carlo standard error, nothing more.
+
+\section{Calibration}
+
+$\sigma_i$ is estimated from $R=8$ values, so $(\bar u_i-u_i)/\sigma_i$ follows approximately a Student $t$ distribution with
+$R-1=7$ degrees of freedom. Then $P(\abs t<3)\approx0.98$, not the Gaussian 0.997. Errors at different nodes are correlated
+through $N$, so a whole run can shift together.
+
+\paragraph{Observed.} Across 48 seeds of an unbiased configuration, the fraction of nodes with $\abs z<3$ ranged from 0.935 to
+1.0 per run. The node test threshold is 0.90 for that reason (\code{crates/wods-solver/tests/tiled.rs}).
+
+\section{Query points}
+
+A query point $p$ in a tile is estimated by $m$ walks whose exits are interpolated from the \emph{pooled} node values $\bar u$.
+The estimate is $\hat u(p) = \frac1m\sum_k Y_k$ with $Y_k = \sum_l w_l(X^{(k)})\,\bar u_l + c_k$. Two independent error sources:
+\begin{align}
+  \sigma_{\text{walk}}^2 &= \frac{\widehat{\operatorname{Var}}(Y)}{m}
+    &&\text{(walk noise, with $\bar u$ held fixed)}, \\
+  \sigma_{\text{iface}}^2 &= \frac{1}{R}\,\widehat{\operatorname{Var}}_r\Big(\sum_l W_l\,u_{r,l}\Big),
+    \quad W_l = \frac1m\sum_k w_l(X^{(k)})
+    &&\text{(interface noise)},
+\end{align}
+and $\sigma = \sqrt{\sigma_{\text{walk}}^2+\sigma_{\text{iface}}^2}$.
+
+\begin{assumption}[A5: independence of the two sources]
+The query walks use their own random streams, disjoint from all interface rows, so their noise is independent of $\bar u$'s.
+The interface term uses the estimated mean weights $W$ in place of their expectation. Its own noise is of order
+$\sigma_{\text{iface}}/\sqrt m$, negligible.
+\end{assumption}
+
+\paragraph{A known failure mode: heavy tails near the box.} One cell away from a Dirichlet wall, almost every walk exits at
+once, and the rare long walks that carry the correction are missed at small $m$. The sample variance then underestimates
+$\operatorname{Var}(Y)$, so $\sigma_{\text{walk}}$ is too small even though the mean is unbiased. At $(1.975,0.494)$ on the cylinder,
+256 walks gave $\sigma=2\times10^{-4}$ but an error of $2.3\times10^{-2}$; at $10^6$ walks the error was $3\times10^{-4}$,
+consistent with $\varepsilon$-bias. Error bars next to absorbing boundaries are unreliable at small $m$.
+
+\section{Summary}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}Xl@{}}
+\toprule
+Statement & Status \\
+\midrule
+$\operatorname{Var}(\bar u)\approx\operatorname{Var}(u_r)/R$ to first order & \proven{} (under A4) \\
+Second-order bias $O(1/(Rn))$ not in the error bar (F2) & \proven; doc comment to fix \\
+That bias is below $4\times10^{-4}$ on the Poisson test & \empirical \\
+$t_7$ calibration; observed coverage 0.935--1.0 & \proven{} / \empirical \\
+Query $\sigma$ = walk $\oplus$ interface, independent (A5) & \proven{} (by construction) \\
+$\sigma$ too small next to absorbing walls at small $m$ & \empirical{} (known limitation) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\end{document}
