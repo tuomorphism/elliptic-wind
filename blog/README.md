@@ -1,7 +1,8 @@
 # Blog figures
 
-Two figures for the explainer, both past a circle and a square, both without
-titles or captions — the words belong in the post, around the image.
+Two figures for the explainer, both past a circle and a square. Each carries
+its own key — line colours and contour interval, or a ticked colour bar — but
+no caption: the words belong in the post, around the image.
 
 * **flow net** (`flow_net.py`) — equipotentials of the solved potential with
   streamlines traced through it, crossing at right angles. Drawn from the

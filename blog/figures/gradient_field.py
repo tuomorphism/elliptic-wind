@@ -7,7 +7,8 @@ shows the potential — smooth, because that is what the solver estimates — th
 shows its gradient, speckle and all. The speckle is real: differencing a Monte
 Carlo field amplifies its noise, and nothing here hides that.
 
-No titles, labels or captions — the words belong in the post.
+Carries a colour bar ticked at the band edges, but no caption: the words
+belong in the post, around the image.
 
 Needs the same two scenes as the flow net (about 30 s each):
 
@@ -63,9 +64,9 @@ def gradient_field(theme):
     scenes = [w for w in (load('wind-circle.json'), load('wind-square.json')) if w]
     if not scenes:
         return None
-    pad, side, gap = 10, 430, 22
+    pad, side, gap, key = 10, 430, 22, 42
     W = pad * 2 + side * len(scenes) + gap * (len(scenes) - 1)
-    H = pad * 2 + side
+    H = pad * 2 + side + key
     f = Fig(W, H, 'Speed of the solved flow past a circle and a square, from central '
                   'differences on the collocation grid, banded about the free stream.', theme)
     f.add_palette(SPEED_LIGHT, SPEED_DARK)
@@ -104,6 +105,17 @@ def gradient_field(theme):
             f.poly([px(p) for p in o], 'bg-ink', closed=True)
             f.poly([px(p) for p in o], 's-ink', 1.6, closed=True)
         f.rect(x0, pad, side, side, 's-rule', 1.2)
+
+    # Colour bar: one segment per band, ticked at the band edges.
+    seg, top = 54, pad + side + 14
+    for i in range(len(EDGES) + 1):
+        f.rect(pad + i * seg, top, seg, 11, f'v{i}')
+    f.rect(pad, top, seg * (len(EDGES) + 1), 11, 's-rule', 0.8)
+    for i, e in enumerate(EDGES):
+        x = pad + (i + 1) * seg
+        f.line(x, top + 11, x, top + 15, 's-rule', 0.8)
+        f.text(x, top + 27, f'{e:g}', 't-sm', anchor='middle')
+    f.text(pad + seg * (len(EDGES) + 1) + 12, top + 10, 'speed, free stream = 1', 't-sm')
     return f
 
 

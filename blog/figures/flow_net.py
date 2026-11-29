@@ -6,8 +6,8 @@ The two families cross at right angles, which is what a flow net is for.
 Drawn from the potential rather than from its gradient: the gradient carries
 the Monte Carlo noise, the potential does not.
 
-No titles, labels or captions on purpose — the words belong in the post,
-around the image, not burned into it.
+Carries a key — the two line colours and the contour interval — but no
+caption: the words belong in the post, around the image.
 
 Run the two scenes first, from the repo root (about 30 s each):
 
@@ -36,6 +36,10 @@ from svgkit import Fig  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT_JSON = os.path.join(ROOT, 'out')
 DEFAULT_OUT = os.path.join(ROOT, 'blog', 'figures')
+
+# Contour interval, in the same units as the potential (the free stream gives
+# phi = x, so one step is 0.125 of a box width per unit length).
+STEP = 0.125
 
 # Marching-squares cases, corner bits bl=1, br=2, tr=4, tl=8; edges are
 # 0 bottom, 1 right, 2 top, 3 left.
@@ -114,9 +118,9 @@ def flow_net(theme):
     scenes = [w for w in (load('wind-circle.json'), load('wind-square.json')) if w]
     if not scenes:
         return None
-    pad, side, gap = 10, 430, 22
+    pad, side, gap, key = 10, 430, 22, 34
     W = pad * 2 + side * len(scenes) + gap * (len(scenes) - 1)
-    H = pad * 2 + side
+    H = pad * 2 + side + key
     f = Fig(W, H, 'Flow nets of the solved potential flow past a circle and a square: '
                   'streamlines crossing equipotential lines at right angles.', theme)
 
@@ -129,11 +133,11 @@ def flow_net(theme):
         def px(p, x0=x0, mn=mn, sc=sc):
             return x0 + (p[0] - mn[0]) * sc, pad + side - (p[1] - mn[1]) * sc
 
-        # Equipotentials: 33 levels across the box, one every eighth of a tile.
+        # Equipotentials every STEP, the same in both panels so they compare.
         phi = [c[0] if c else None for c in cells]
         vals = [v for v in phi if v is not None]
         lo, hi = min(vals), max(vals)
-        levels = [lo + (hi - lo) * (m + 0.5) / 33 for m in range(33)]
+        levels = [m * STEP for m in range(math.ceil(lo / STEP), int(hi / STEP) + 1)]
         for a, b in contours(phi, n, h, mn, levels):
             f.line(*px(a), *px(b), 's-det', 0.75, opacity=0.55)
 
@@ -151,6 +155,12 @@ def flow_net(theme):
             f.poly([px(p) for p in o], 'bg-ink', closed=True)
             f.poly([px(p) for p in o], 's-ink', 1.6, closed=True)
         f.rect(x0, pad, side, side, 's-rule', 1.2)
+
+    y = pad + side + 20
+    f.line(pad, y - 4, pad + 26, y - 4, 's-mc', 1.6)
+    f.text(pad + 32, y, 'streamlines', 't-sm')
+    f.line(pad + 150, y - 4, pad + 176, y - 4, 's-det', 1.0)
+    f.text(pad + 182, y, f'equipotentials, step {STEP:g}', 't-sm')
     return f
 
 
