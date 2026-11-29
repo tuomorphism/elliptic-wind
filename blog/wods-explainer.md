@@ -7,7 +7,7 @@ draft: true
 
 # Introduction
 
-In this blog post, we will explore a very classical partial differential equation. Namely, the flow of wind. However, we don't take the very famous and classical approach of Navier-Stokes equations, but rather a simplified model, which we solve with approach from a very fresh and interesting paper called _Walk on Decomposed Subdomains: A Hybrid Monte Carlo–Deterministic Solver for Elliptic PDEs_ by Clément Jambon, Mohammad Sina Nabizadeh, and Mina Konaković Luković.
+In this blog post, we will explore a very classical partial differential equation. Namely, the flow of wind. However, we don't take the very famous and classical approach of Navier-Stokes equations, but rather a simplified model, which we solve with approach from a very fresh and interesting paper called _Walk on Decomposed Subdomains: A Hybrid Monte Carlo–Deterministic Solver for Elliptic PDEs_ by Clément Jambon, Mohammad Sina Nabizadeh, and Mina Konaković Luković [1].
 
 # Problem
 
@@ -47,7 +47,7 @@ Let us now cover the main ideas of the paper with some formalism but mostly conc
 
 We could spend pages and pages discussing the theory of elliptic partial differential equations. Therefore, to spare some sense of sanity, here are the main ingredients from the paper, explaining the intuitive idea and the general connections which we will exploit.
 
-As the paper notes (Eq. 5 of the paper), the solution to such a problem in our notation can be found as
+As the paper notes (Eq. 5 of [1]), the solution to such a problem in our notation can be found as
 
 $$
 \phi(x) = \int_{\partial \Omega_D} P^\Omega(x, z)f(z) \ dz
@@ -55,7 +55,7 @@ $$
 
 where $P^\Omega(x, \cdot)$ denotes the Poisson kernel defined on the Dirichlet part of the boundary. This kernel defines a probability distribution there. Probabilistically, $P^\Omega(x, \cdot)$ is the density of the point where a Brownian particle released at $x$ first hits the boundary, its first-exit distribution. The obstacles do not show up in the integral at all, since nothing is absorbed on them, a particle meeting a wall just reflects and carries on.
 
-This Poisson kernel is not known generally for arbitrary geometries, however as the paper notes, it can be approximated by running a sampler like Walk-On-Spheres or Walk-On-Stars. Writing the same thing as an operator $\mathcal{H}$ which maps the boundary data $f$ to the solution,
+This Poisson kernel is not known generally for arbitrary geometries, however as the paper notes, it can be approximated by running a sampler like Walk-On-Spheres [2, 3] or Walk-On-Stars [4]. Writing the same thing as an operator $\mathcal{H}$ which maps the boundary data $f$ to the solution,
 
 $$
 (\mathcal{H}f)(x) = \int_{\partial \Omega_D} P^\Omega(x, z)f(z) \ dz
@@ -71,13 +71,13 @@ $$
 
 where $\Gamma_j$ denotes the collocation panel and $x_i$ is the discretized interior point. In other words, we cut the boundary into panels and ask, for each interior point, how much of that first-exit probability lands on each panel. Practically speaking this is done by running a large number of walks from $x_i$ and counting which panel each one ends on.
 
-Assuming that $f$ is piecewise constant across each panel, we get
+Assuming that $f$ is piecewise constant across each panel, and collecting the panel values into a vector $\mathbf{f} \in \mathbb{R}^m$, we get
 
 $$
-(\hat{H}f)(x_i) = \sum_{j = 1}^m H_{ij} f(z_j)
+(\mathbf{H}\mathbf{f})_i = \sum_{j = 1}^m H_{ij} f(z_j)
 $$
 
-for $i = 1, 2, \dots, n$ and the estimated solution operator matrix $H \in \mathbb{R}^{n \times m}$, so the solution for any boundary data is a simple matrix-vector product. Examining it row-wise, we note that
+for $i = 1, 2, \dots, n$ and the estimated solution operator $\mathbf{H} \in \mathbb{R}^{n \times m}$, so the solution for any boundary data is a simple matrix-vector product. Examining it row-wise, we note that
 
 $$
 \begin{aligned}
@@ -86,7 +86,7 @@ H_{ij} &\geq 0 \\
 \end{aligned}
 $$
 
-for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the connection can be made that $H_i$ is a probability distribution over the different faces $\Gamma_j$. Both follow from each walk ending on exactly one panel. The piecewise constant assumption is not free though, since collapsing the data onto panel centres biases the result, and that bias does not go away with more walks, only with finer panels.
+for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the connection can be made that the $i$-th row of $\mathbf{H}$ is a probability distribution over the different faces $\Gamma_j$. Both follow from each walk ending on exactly one panel. The piecewise constant assumption is not free though, since collapsing the data onto panel centres biases the result, and that bias does not go away with more walks, only with finer panels.
 
 ## Cutting the domain into tiles
 
@@ -116,26 +116,26 @@ so that $e$ ends up in the interior of $\tilde{\Omega}_e$ rather than on its bou
 
 Walks started on the interface now have somewhere to go, and tallying where they land, panel by panel, is exactly the row from the previous section. The difference is that the row is now local, since every panel it can reach lies on the outline of those two tiles, so the walks are short and the matrix comes out sparse.
 
-There is plenty more to the discretization than this: picking the two resolutions, dropping panels that fall inside obstacles, stopping the walks in a shell around the boundary instead of exactly on it. However, all of these are implementation details we prefer to leave to the experts of the paper.
+There is plenty more to the discretization than this: picking the two resolutions, dropping panels that fall inside obstacles, stopping the walks in a shell around the boundary instead of exactly on it [5]. However, all of these are implementation details we prefer to leave to the experts of the paper.
 
 Practically speaking, both this implementation and the paper use a square tiling approach to the domain. However, as stressed in the paper, the method does generalize to practically any sensible tessellation procedure.
 
 
 ## The global operator
 
-Coming back to the Stacking those rows gives us an absorbing Markov chain. Its transient states are the unknown interface values, and its absorbing states are the panels on the physical boundary, where $f$ is already known. Splitting the transition matrix into the transient-to-transient block $Q$ and the transient-to-absorbing block $R$, the value at every interface satisfies
+Stacking those rows gives us an absorbing Markov chain. Its transient states are the unknown interface values, and its absorbing states are the panels on the physical boundary, where $f$ is already known. Splitting the transition matrix into the transient-to-transient block $\mathbf{Q}$ and the transient-to-absorbing block $\mathbf{R}$, the vector $\mathbf{u}$ of interface values satisfies
 
 $$
-\mathbf{u}_T = Q\mathbf{u}_T + R\mathbf{f} \quad \Longleftrightarrow \quad (I - Q)\mathbf{u}_T = R\mathbf{f}
+\mathbf{u} = \mathbf{Q}\mathbf{u} + \mathbf{R}\mathbf{f} \quad \Longleftrightarrow \quad (\mathbf{I} - \mathbf{Q})\mathbf{u} = \mathbf{R}\mathbf{f}
 $$
 
-where
+where, writing $(X_t)_{t \geq 0}$ for the chain and $T$ for the first time it lands on an absorbing state,
 
 $$
-\mathbf{u}_i := \mathbb{E}[f(X_T) \mid X_0 = x_i]
+u_i := \mathbb{E}[f(X_T) \mid X_0 = x_i]
 $$
 
-is the expected boundary value that a walk started at interface point $x_i$ ends up with, for the Markov chain process $X_t$. Writing $N = (I - Q)^{-1}$, which is the fundamental matrix of the chain, the global solution operator is $\mathbf{H}_\text{global} = NR$.
+is the expected boundary value that a walk started at interface point $x_i$ ends up with. Writing $\mathbf{N} = (\mathbf{I} - \mathbf{Q})^{-1}$, which is the fundamental matrix of the chain [6], the global solution operator is $\mathbf{H}_\text{global} = \mathbf{N}\mathbf{R}$. The correspondence being used here, between absorbing random walks and discrete harmonic functions, is a classical one [7].
 
 ![One row of the transition matrix beside the response of the whole domain to a single boundary panel](figures/markov.svg)
 
@@ -143,7 +143,7 @@ The left panel is one row on the real geometry, measured from sixteen thousand w
 
 The right panel is one column of $\mathbf{H}_\text{global}$. We have switched on unit data at a single panel on the left edge and left every other boundary panel at zero. The response spreads over the whole domain and bends around the obstacle, falling from $0.51$ next to the source down through four decades, which is why that colour scale is logarithmic. Essentially both panels show the same operator, one at the level of a single step which we measured with walks, and the other with all of the steps already composed, which we never simulated but got out of a sparse linear solve.
 
-The chain only ever gives us values on the interfaces, so one step is still missing. The inside of each tile is filled in afterwards by applying that tile's own tabulated operator $\hat{H}$ to the interface values now sitting on its edges, which is the matrix-vector product from before, one per tile and all independent of each other.
+The chain only ever gives us values on the interfaces, so one step is still missing. The inside of each tile is filled in afterwards by applying that tile's own tabulated operator $\mathbf{H}$ to the interface values now sitting on its edges, which is the matrix-vector product from before, one per tile and all independent of each other.
 
 # What it costs in practice
 
@@ -155,8 +155,16 @@ Blue is slower than the free stream and ochre is faster. The large-scale structu
 
 # References
 
-- Clément Jambon, Mohammad Sina Nabizadeh, Mina Konaković Luković, _Walk on Decomposed Subdomains: A Hybrid Monte Carlo–Deterministic Solver for Elliptic PDEs_, ACM Transactions on Graphics 45(4), Article 132, July 2026. [doi:10.1145/3811340](https://doi.org/10.1145/3811340), open access under CC BY 4.0. [Project page](https://clementjambon.github.io/wods).
-- Mervin E. Muller, _Some continuous Monte Carlo methods for the Dirichlet problem_, 1956. The original Walk on Spheres.
-- Rohan Sawhney, Keenan Crane, _Monte Carlo Geometry Processing_, SIGGRAPH 2020.
-- Rohan Sawhney, Bailey Miller, Ioannis Gkioulekas, Keenan Crane, _Walk on Stars_, SIGGRAPH 2023. The Neumann treatment this all rests on.
-- Peter G. Doyle, J. Laurie Snell, _Random Walks and Electric Networks_, 1984. The Markov chain and potential theory correspondence.
+[1] C. Jambon, M. S. Nabizadeh, and M. Konaković Luković. Walk on Decomposed Subdomains: A Hybrid Monte Carlo–Deterministic Solver for Elliptic PDEs. *ACM Transactions on Graphics*, 45(4), Article 132, July 2026. [doi:10.1145/3811340](https://doi.org/10.1145/3811340). [Project page](https://clementjambon.github.io/wods).
+
+[2] M. E. Muller. Some continuous Monte Carlo methods for the Dirichlet problem. *The Annals of Mathematical Statistics*, 27(3):569–589, 1956.
+
+[3] R. Sawhney and K. Crane. Monte Carlo geometry processing: a grid-free approach to PDE-based methods on volumetric domains. *ACM Transactions on Graphics*, 39(4), 2020.
+
+[4] R. Sawhney, B. Miller, I. Gkioulekas, and K. Crane. Walk on stars: a grid-free Monte Carlo method for PDEs with Neumann boundary conditions. arXiv:2302.11815, 2023.
+
+[5] I. Binder and M. Braverman. The rate of convergence of the walk on spheres algorithm. *Geometric and Functional Analysis*, 22(3):558–587, 2012.
+
+[6] J. G. Kemeny and J. L. Snell. *Finite Markov Chains*. Springer, 1976.
+
+[7] P. G. Doyle and J. L. Snell. *Random Walks and Electric Networks*. Carus Mathematical Monographs 22, Mathematical Association of America, 1984.
