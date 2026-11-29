@@ -23,19 +23,19 @@ $$
 \end{aligned}
 $$
 
-where the boundary is split into two parts: $\partial \Omega_D$, the outer frame of the domain where we prescribe the values ourselves, and $\partial \Omega_N$, the obstacles sitting inside it. Essentially the equations mean that the fluid has no sources or sinks inside the domain, it respects the boundary conditions of the domain and that fluid does not collide with obstacles.
+where the boundary is split into two parts: $\partial \Omega_D$, the outer frame of the domain where we prescribe the values ourselves, and $\partial \Omega_N$, the obstacles sitting inside it. For simplicity, we take that the domain is a square $[0, L_x] \times [0, L_y]$, with lower left coordinate at the origin $(0, 0)$, and $\Omega$ is that square with the obstacles cut out of it.
 
-Interpreted physically, these mean in essence that the wind is streaming around obstacles, with no vortices. For simplicity, we take that the outer frame is a square $[0, L_x] \times [0, L_y]$, with lower left coordinate at the origin $(0, 0)$, and $\Omega$ is that square with the obstacles cut out of it.
+Interpreted physically, the equations state that the wind is streaming around obstacles, with no vortices. Furthermore, the amount of fluid stays constant, and outside of the domain the fluid behaves in a very simple manner, stated by our boundary condition.
 
 Realistically, this toy model does not model an actual wind flow, but it serves as a good macro-level approximation of wind, let's say around large buildings, streets, and across the sea. What it drops is worth seeing before anything else.
 
 ![Potential flow past a cylinder beside a sketch of the separated flow it leaves out](figures/wake.svg)
 
-The left panel is what our model gives for a cylinder, and the right one is roughly what happens once viscosity is in play. The flow separates somewhere around the shoulders and closes into a recirculating region behind the body, and the potential model has no way of producing that, which is why the left panel looks the same upstream and downstream. The right panel is a sketch rather than a simulation, there is no Navier-Stokes solver anywhere in this project, so it is the shape of the difference that is meant to be read and not the details of it. Practically speaking we get blockage and channelling, nothing about turbulence, and anything the model says downstream of an obstacle should be treated with suspicion.
+The right panel is what viscosity actually does, the flow separates near the shoulders and recirculates behind the body. Potential flow has no way of producing this, so our solution comes out identical upstream and downstream, and whatever it says behind an obstacle is decoration. That panel is drawn rather than simulated, since there is no Navier-Stokes solver in this project.
 
 # A first look at the result
 
-Before getting into the machinery, here is what the solver produces. A uniform stream enters from the left, so $f(x) = U \cdot x$ on the outer frame, and we put a circle in one domain and a square in the other.
+Before getting into the details of the paper, here is what the implemented solver produces. A uniform stream enters from the left, so $f(x) = U \cdot x$ on the outer frame, and we put a circle in one domain and a square in the other.
 
 ![Flow nets past a circle and a square: streamlines in blue, equipotentials in ochre](figures/flow-net.svg)
 
