@@ -201,12 +201,21 @@ pub fn run(
     );
     eprintln!("  solve {solve_s:.2}s, interior operators {field_s:.2}s");
 
-    // Speed statistics over the whole field.
-    let mut speeds: Vec<f64> = (0..n * n).filter_map(|k| grid.velocity(k % n, k / n).map(|v| v.length())).collect();
+    // Speed statistics over points whose difference stencil is fully central.
+    // The wall-adjacent row, where the stencil goes one-sided, reports speeds
+    // far above anything in the flow: on the square it peaks at 4.2 against
+    // 2.5 one cell further out. That is the differencing, not the field.
+    let mut speeds: Vec<f64> = (0..n * n)
+        .filter_map(|k| match grid.velocity_with_quality(k % n, k / n) {
+            Some((v, true)) => Some(v.length()),
+            _ => None,
+        })
+        .collect();
     speeds.sort_by(f64::total_cmp);
     if !speeds.is_empty() {
         eprintln!(
-            "  speed: median {:.3}, p90 {:.3}, max {:.3} (free stream is 1)",
+            "  speed over {} clean-stencil points: median {:.3}, p90 {:.3}, max {:.3} (free stream is 1)",
+            speeds.len(),
             speeds[speeds.len() / 2],
             speeds[speeds.len() * 9 / 10],
             speeds[speeds.len() - 1]

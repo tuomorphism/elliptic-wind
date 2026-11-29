@@ -50,8 +50,16 @@ together from the repo root:
 cargo build --release -p wods-cli
 target/release/wods viz          # -> out/viz.json    (convergence, walk-length)
 target/release/wods viz-tiled    # -> out/tiled.json  (walk-length, panels, field)
-target/release/wods wind --out out/wind-circle.json   # -> wind-field
+
+# the wind panels: both obstacles, T = 16, about 30 s each
+target/release/wods wind --obstacle circle --tiles 16 --panels 8 --samples 8192 \
+    --out out/wind-circle.json
+target/release/wods wind --obstacle square --tiles 16 --panels 8 --samples 8192 \
+    --out out/wind-square.json
 ```
+
+`wind-field` draws a panel per scene it finds, so running one obstacle gives a
+one-panel figure and running both gives the comparison.
 
 A figure whose input is missing is skipped with a note.
 
@@ -79,7 +87,7 @@ the parameters and results printed into each SVG so captions stay in sync.
 | `walk-length` | both | single-domain walk lengths as a histogram, with the decomposed solve's mean marked |
 | `interface-panels` | `out/tiled.json` | the unknowns: interface panels, prescribed box panels, panels masked by the wall, each solved panel sized by its error |
 | `field-error` | `out/tiled.json` | signed error of the tabulated interior field on the `N × N` collocation grid |
-| `wind-field` | `out/wind-circle.json` | the wind test: speed banded about the free stream, with streamlines traced through the differenced field |
+| `wind-field` | `out/wind-circle.json`, `out/wind-square.json` | the wind test, one panel per obstacle: speed banded about the free stream, with streamlines traced through the differenced field |
 
 ## Conventions
 
@@ -99,6 +107,10 @@ the parameters and results printed into each SVG so captions stay in sync.
   for this font, so a few lines over `fig.items` will tell you.
 * **Captions should quote the figure, not the paper.** Numbers drawn into the
   solver figures come from the run that produced them; re-running changes them.
+* **Statistics exclude the wall-adjacent row.** Velocity there is differenced
+  one-sidedly across masked cells and reads far too high — on the square, 4.2
+  against 2.5 one cell further out. `wind-field` reports its peak over cells
+  with a full central stencil, and says so on the panel.
 
 ## What the figures do not claim
 

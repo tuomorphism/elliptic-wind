@@ -40,36 +40,53 @@ target/release/wods viz-tiled
 ```
 
 And the wind test, `wods wind` — a uniform stream past a circle or a square,
-the paper's Fig. 4 setup on one obstacle. At the defaults (`T = B = 8`,
-512 walks per panel, box ±2, obstacle half-size 0.5):
+the paper's Fig. 4 setup on one obstacle. The figure settings are `T = 16`,
+`B = 8` (so `N = 128`), 8192 walks per panel, box ±2, obstacle half-size 0.5;
+about 30 s per scene:
+
+```sh
+target/release/wods wind --obstacle circle --tiles 16 --panels 8 --samples 8192 \
+    --out out/wind-circle.json
+target/release/wods wind --obstacle square --tiles 16 --panels 8 --samples 8192 \
+    --out out/wind-square.json
+```
 
 ```
-potential vs the exact exterior solution: rmse 6.3e-2 with uniform-stream data,
-                                          rmse 2.6e-2 with the exact data
-                                          (so the finite box costs about 2.4x)
-velocity, central differences:            median |Δv| 9.9e-2 of the free stream
-flow through the wall, 3 cells out:       0.227, against 0.226 for the exact field
+circle   potential vs the exact exterior solution: rmse 6.4e-2 with uniform-stream data,
+                                                   rmse 4.2e-3 with the exact data
+         velocity, central differences:            median |dv| 5.3e-2 of the free stream
+         flow through the wall, 3 cells out:       0.125, against 0.115 for the exact field
+         speed (clean stencil):                    median 0.97, peak 1.76
+square   speed (clean stencil):                    median 0.97, peak 2.54, at the corners
 ```
 
-Three things that run surfaced and are worth remembering.
+Four things these runs surfaced, all measured rather than reasoned.
 
-- **The truncated box dominates.** Raising the sample count shrinks the
-  discretisation error but not the truncation, so the gap widens: at 512 walks
-  per panel the box costs 2.4× the discretisation error, at 4096 it costs 10×.
+- **The truncated box dominates, and more samples widen the gap.** Raising the
+  budget shrinks the discretisation error but not the truncation: the box costs
+  2.4x the discretisation error at 512 walks per panel and 15x at 8192.
   Accuracy against the true exterior problem is bounded by the box, not the
   budget.
 - **Box size and resolution trade off.** At fixed `N = 64`, enlarging the box
-  halves the truncation error once (rmse 6.1e-2 at ±2 → 3.0e-2 at ±4, matching
+  halves the truncation error once (rmse 6.1e-2 at ±2 -> 3.0e-2 at ±4, matching
   the `1/r` decay) and then loses again (4.4e-2 at ±8), because the cells grow
-  and the discretisation error with them (1.1e-2 → 2.7e-2 with exact data).
-  Grow the box and `N` together; ±4 at `N = 64` is about the sweet spot for a
-  radius-0.5 obstacle.
-- **Two metrics that mislead if read alone.** Velocity error is set by
-  `1/h ×` the field's Monte Carlo error, so refining `B` alone makes velocity
-  worse even as the potential improves. And `|v·n|/|v|` in a band near the wall
-  is not expected to vanish — the condition holds *on* the wall — so it means
-  something only against a reference field's value at the same points (0.205
-  computed vs 0.226 exact).
+  and the discretisation error with them (1.1e-2 -> 2.7e-2 with exact data).
+  Grow the box and `N` together.
+- **Reach a resolution with tiles, not panels.** At `N = 128` and 512 walks per
+  panel, `T = 16, B = 8` gives median velocity error 1.0e-1 against 1.6e-1 for
+  `T = 8, B = 16`, with the same potential accuracy (1.8e-2 either way); at
+  4096 walks, 5.6e-2 against 7.1e-2. Not free: the first tabulates 3664
+  interface unknowns against 1728. Why the two differ is not established —
+  interior points in one tile share the same outline panels, so their errors
+  may be correlated enough for differencing to cancel, but that is a reading,
+  not a measurement.
+- **Two metrics that mislead if read alone.** `|v.n|/|v|` in a band near the
+  wall is not expected to vanish — the condition holds *on* the wall — so it
+  means something only against a reference field's value at the same points
+  (0.125 computed against 0.115 exact). And the wall-adjacent row differences
+  one-sidedly across masked cells, reporting speeds far above the flow: 4.2 on
+  the square against 2.5 one cell out. Every statistic the command prints now
+  excludes that row.
 
 ## Open items, in order
 

@@ -115,13 +115,15 @@ potentials of order 1 and 2.5 respectively.
   boundary-element comparison, so nothing here supports a claim about relative
   accuracy or speed.
 * **Velocity is differenced, not estimated.** `wods wind` takes `∇φ` by central
-  differences on the collocation grid, as the paper does for its streamlines.
-  That amplifies the field's Monte Carlo error by `1/h`, so refining the output
-  grid at a fixed sample count makes velocity *worse*: measured on the circle at
-  512 walks per panel, median `|Δv|` rose from `9.9e-2` at `B = 8` to `1.6e-1`
-  at `B = 16`, while the potential error fell. Raise `B` and the sample count
-  together. (A Monte Carlo gradient estimator is not in the paper; one is on the
-  `extensions` branch.)
+  differences on the collocation grid, as the paper does for its streamlines,
+  so it amplifies the field's Monte Carlo error. Measured on the circle, that
+  error tracks the sample count and is insensitive to how the resolution is
+  reached — but the two routes to a given `N` are not equal. At `N = 128` and
+  512 walks per panel, `T = 16, B = 8` gives median `|Δv| = 1.0e-1` against
+  `1.6e-1` for `T = 8, B = 16`, at the same potential accuracy (`1.8e-2` both
+  ways); at 4096 walks it is `5.6e-2` against `7.1e-2`. Prefer tiles over
+  panels, at the cost of a larger interface system. (A Monte Carlo gradient
+  estimator is not in the paper; one is on the `extensions` branch.)
 * **2D only**, as in the paper's experiments.
 
 ## Not in this repo

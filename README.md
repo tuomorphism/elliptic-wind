@@ -69,16 +69,27 @@ axis) on a single obstacle:
 
 ```sh
 target/release/wods wind --obstacle circle --out out/wind-circle.json
-target/release/wods wind --obstacle square --tiles 8 --panels 8 --samples 4096
+target/release/wods wind --obstacle square --tiles 16 --panels 8 --samples 8192
 ```
 
 For the circle the exact exterior potential is known, so the run prices the
-finite box: imposing `φ = U·x` on it clamps a disturbance that really decays
-like `1/r`, which costs about 2.4× the discretisation error at the default
-settings. Velocity comes from central differences on the collocation grid —
-the same way the paper traces its streamlines — so note that halving the grid
-spacing doubles the noise it amplifies: raise `--panels` and `--samples`
-together, never `--panels` alone.
+finite box separately from the discretisation: imposing `φ = U·x` on the box
+clamps a disturbance that really decays like `1/r`. That truncation does not
+shrink with the budget, so it dominates as the budget grows — it costs 2.4× the
+discretisation error at the defaults and 15× at `T = 16` with 8192 walks per
+panel. Enlarge the box and `N` together if you want the exterior answer.
+
+Velocity comes from central differences on the collocation grid, the same way
+the paper traces its streamlines. Two consequences worth knowing:
+
+* **Reach a given resolution with tiles, not panels.** At `N = T × B = 128` and
+  512 walks per panel, `T = 16, B = 8` gives median velocity error `1.0e-1`
+  against `1.6e-1` for `T = 8, B = 16`, for the same potential accuracy. It is
+  not free: the first has twice as many interface unknowns to tabulate.
+* **Ignore the wall-adjacent row.** Its stencil goes one-sided across the
+  masked cells and reports speeds far above anything in the flow — 4.2 on the
+  square against 2.5 one cell further out. Every statistic the command prints
+  excludes it.
 
 `wods footprints <shapefile>` loads building footprints, merges shared walls and
 reports the result; it is a geometry utility, not part of the solve. Full list:

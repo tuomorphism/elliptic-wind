@@ -333,60 +333,87 @@ def _trace(cells, n, h, mn, start, step, max_len):
 
 
 def wind_field(theme):
-    """Speed and streamlines for the `wods wind` scene."""
-    w = load('wind-circle.json') or load('wind-square.json')
-    if not w:
+    """Speed and streamlines for every `wods wind` scene that has been run."""
+    scenes = [w for w in (load('wind-circle.json'), load('wind-square.json')) if w]
+    if not scenes:
         return None
-    n, h = w['n'], w['h']
-    mn, mx = w['min'], w['max']
-    cells = w['field']
-    W = 620
-    pad, side = 46, 520
-    H = pad + side + 136
-    f = Fig(W, H, 'Speed and streamlines of the solved potential flow past the obstacle, from '
+    pad, side, gap = 46, 420, 34
+    W = pad * 2 + side * len(scenes) + gap * (len(scenes) - 1)
+    H = pad + side + 168
+    f = Fig(W, H, 'Speed and streamlines of the solved potential flow past each obstacle, from '
                   'central differences on the tabulated collocation grid.', theme)
     f.add_palette(SPEED_LIGHT, SPEED_DARK)
-    sc = side / (mx[0] - mn[0])
-    cell = side / n
 
-    def px(p):
-        return pad + (p[0] - mn[0]) * sc, pad + side - (p[1] - mn[1]) * sc
+    for k, w in enumerate(scenes):
+        n, h = w['n'], w['h']
+        mn, mx = w['min'], w['max']
+        cells = w['field']
+        x0 = pad + k * (side + gap)
+        sc = side / (mx[0] - mn[0])
+        cell = side / n
 
-    for k, c in enumerate(cells):
-        if not c:
-            continue
-        i, j = k % n, k // n
-        b = speed_band(math.hypot(c[1], c[2]))
-        f.rect(pad + i * cell, pad + side - (j + 1) * cell, cell + 0.4, cell + 0.4, f'v{b}')
+        def px(p, x0=x0, mn=mn, sc=sc):
+            return x0 + (p[0] - mn[0]) * sc, pad + side - (p[1] - mn[1]) * sc
 
-    # Streamlines seeded up the inflow edge, inset from the box so the
-    # difference stencil at the seed is still central.
-    x_in = mn[0] + 1.5 * h
-    span = (mx[1] - mn[1]) - 6 * h
-    for m in range(20):
-        y = mn[1] + 3 * h + (m + 0.5) * span / 20
-        line = _trace(cells, n, h, mn, (x_in, y), 0.6 * h, 1200)
-        if len(line) > 3:
-            f.poly([px(p) for p in line], 's-ink', 1.0, opacity=0.5)
+        # One rect per run of same-band cells in a row: at N = 128 that is the
+        # difference between a 2 MB file and a readable one.
+        for j in range(n):
+            i = 0
+            while i < n:
+                c = cells[j * n + i]
+                if not c:
+                    i += 1
+                    continue
+                b = speed_band(math.hypot(c[1], c[2]))
+                run = i + 1
+                while run < n:
+                    nxt = cells[j * n + run]
+                    if not nxt or speed_band(math.hypot(nxt[1], nxt[2])) != b:
+                        break
+                    run += 1
+                f.rect(x0 + i * cell, pad + side - (j + 1) * cell,
+                       (run - i) * cell + 0.4, cell + 0.4, f'v{b}')
+                i = run
 
-    for o in w['obstacles']:
-        f.wall([px(p) for p in o])
-    f.rect(pad, pad, side, side, 's-ink', 1.4)
-    f.grid(pad, pad, side, side, w['tiles'][0], w['tiles'][1], 's-rule', 1.0, opacity=0.45)
-    f.line(pad - 30, pad + side / 2, pad - 8, pad + side / 2, 's-ink', 1.6, arrow=True)
+        # Streamlines seeded up the inflow edge, inset from the box so the
+        # difference stencil at the seed is still central.
+        span = (mx[1] - mn[1]) - 6 * h
+        for m in range(26):
+            y = mn[1] + 3 * h + (m + 0.5) * span / 26
+            line = _trace(cells, n, h, mn, (mn[0] + 1.5 * h, y), 0.6 * h, 2400)
+            if len(line) > 3:
+                f.poly([px(p) for p in line], 's-ink', 0.9, opacity=0.5)
 
-    f.text(pad, 28, f'{w["obstacle"]} obstacle, uniform stream from the left, '
-                    f'T x B = {w["tiles"][0]} x {w["panels"]} (N = {n})', 't')
-    y = pad + side + 30
+        for o in w['obstacles']:
+            f.wall([px(p) for p in o])
+        f.rect(x0, pad, side, side, 's-ink', 1.4)
+        f.grid(x0, pad, side, side, w['tiles'][0], w['tiles'][1], 's-rule', 0.7, opacity=0.4)
+        # Peak over cells with a full central stencil. The wall-adjacent row
+        # differences one-sidedly across the masked cells and reports speeds
+        # far above anything in the flow.
+        def central(i, j):
+            return (cells[j * n + i] and
+                    all(0 <= x < n and 0 <= y < n and cells[y * n + x]
+                        for x, y in ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1))))
+
+        peak = max((math.hypot(cells[j * n + i][1], cells[j * n + i][2])
+                    for j in range(n) for i in range(n) if central(i, j)), default=0.0)
+        f.text(x0, pad - 26, f'{w["obstacle"]}, T x B = {w["tiles"][0]} x {w["panels"]} (N = {n}), '
+                             f'{w["samples_per_panel"]} walks/panel', 't')
+        f.text(x0, pad - 10, f'peak speed {peak:.2f} away from the wall', 't-sm')
+        if k == 0:
+            f.line(x0 - 30, pad + side / 2, x0 - 8, pad + side / 2, 's-ink', 1.6, arrow=True)
+
+    y = pad + side + 32
     labels = ['< 0.6', '0.6-0.9', '0.9-1.0', '1.0-1.15', '1.15-1.4', '> 1.4']
     for i, lab in enumerate(labels):
         f.rect(pad + i * 95, y - 9, 22, 9, f'v{i}')
         f.text(pad + i * 95 + 27, y, lab, 't-sm')
-    f.lines(['speed, free stream = 1; faint grid = tile interfaces',
-             'thin lines are streamlines of the differenced field',
-             f'{w["samples_per_panel"]} walks per panel, {w["unknowns"]} unknown panels, '
-             f'solve {w["solve_seconds"]:.2f}s + operators {w["field_seconds"]:.2f}s'],
-            pad, y + 20, 't-muted', 18)
+    f.lines(['speed, free stream = 1; faint grid = tile interfaces; thin lines are streamlines',
+             'of the differenced field. Potential flow has no wake, so both fields are symmetric',
+             'front to back. The peak speeds differ because potential flow is singular at a convex',
+             'corner: the square\'s maximum sits in the cells at its corners, the circle has none.'],
+            pad, y + 22, 't-muted', 18)
     return f
 
 
