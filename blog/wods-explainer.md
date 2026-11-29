@@ -158,7 +158,7 @@ The flow net at the top is a fairly flattering view, since the potential is the 
 
 ![Wind speed past a circle and a square, banded about the free stream](figures/gradient-field.svg)
 
-Blue is slower than the free stream and ochre is faster. The large-scale structure is the same thing the flow net showed, stagnation in front of and behind each obstacle and acceleration above and below, but now the Monte Carlo is visible underneath it. Nothing in the image is smoothed, so the speckle is just what is left over from estimating the potential with random walks and then differentiating it.
+Blue is slower than the free stream and ochre is faster. The large-scale structure is the same thing the flow net showed, stagnation in front of and behind each obstacle and acceleration above and below, but now the Monte Carlo estimation is visible underneath it.
 
 # References
 
