@@ -1,6 +1,6 @@
 # Blog figures
 
-Three figures for the explainer. Each carries its own key — line colours, a
+Five figures for the explainer. Each carries its own key — line colours, a
 contour interval, a ticked colour bar — but no caption: the words belong in
 the post, around the image.
 
@@ -12,6 +12,15 @@ the post, around the image.
   the same grid, banded about the free stream. Differencing amplifies the
   Monte Carlo noise, so this one is speckled; that is the honest picture of
   what a gradient taken this way costs.
+* **wake** (`wake.py`) — potential flow past a cylinder beside a sketch of the
+  separated flow it leaves out, both drawn as level sets of a stream function
+  so only the physics differs between them. The right panel is a drawing, not
+  a simulation: there is no Navier-Stokes solver in this repository, and the
+  figure says so on its face. `--check` reports the reversed-flow region that
+  makes the bubble close, as a guard against the sketch quietly losing it.
+* **panels** (`panels.py`) — a schematic of a row being built: real Walk on
+  Spheres paths from a point on a shared interface, with their exits tallied
+  into the panels of the surrounding outline.
 * **markov** (`markov.py`) — what the global operator does: one row of `P` on
   the left, the probabilities a single interface panel hands to the panels
   around it, every target inside the two tiles sharing that interface; one
@@ -32,6 +41,10 @@ python3 blog/figures/gradient_field.py --format both
 # the operator figure needs its own export, a few seconds
 target/release/wods operator --out out/operator.json
 python3 blog/figures/markov.py --format both
+
+# the two schematics need no inputs at all
+python3 blog/figures/wake.py --format both
+python3 blog/figures/panels.py --format both
 ```
 
 Output lands in `blog/figures/` (git-ignored). `--format svg|pdf|both`, `--out

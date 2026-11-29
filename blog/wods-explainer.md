@@ -31,6 +31,10 @@ Interpreted physically, these mean in essence that the wind is streaming around 
 
 Realistically, this toy model does not model an actual wind flow, but it serves as a good macro-level approximation of wind, let's say around large buildings, streets, and across the sea. One caveat, since it comes back later: potential flow is symmetric front to back around every obstacle, so there are no wakes in any of these pictures. Essentially we get blockage and channelling, and nothing about turbulence.
 
+![Potential flow past a cylinder beside a sketch of the separated flow it leaves out](figures/wake.svg)
+
+The left panel is what our model gives for a cylinder, and the right one is roughly what happens once viscosity is in play. The flow separates somewhere around the shoulders and closes into a recirculating region behind the body, and the potential model has no way of producing that, which is why the left panel looks the same upstream and downstream. The right panel is a sketch rather than a simulation, there is no Navier-Stokes solver anywhere in this project, so it is the shape of the difference that is meant to be read and not the details of it. Practically speaking, anything the model says downstream of an obstacle should be treated with suspicion.
+
 ## Visualization of a simple result
 
 Before getting into the machinery, here is what the solver produces. A uniform stream enters from the left, so $f(x) = U \cdot x$ on the outer frame, and we put a circle in one domain and a square in the other.
