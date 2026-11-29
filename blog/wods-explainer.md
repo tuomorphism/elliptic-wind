@@ -143,7 +143,14 @@ The left panel is one row on the real geometry, measured from sixteen thousand w
 
 The right panel is one column of $\mathbf{H}_\text{global}$. We have switched on unit data at a single panel on the left edge and left every other boundary panel at zero. The response spreads over the whole domain and bends around the obstacle, falling from $0.51$ next to the source down through four decades, which is why that colour scale is logarithmic. Essentially both panels show the same operator, one at the level of a single step which we measured with walks, and the other with all of the steps already composed, which we never simulated but got out of a sparse linear solve.
 
-The chain only ever gives us values on the interfaces, so one step is still missing. The inside of each tile is filled in afterwards by applying that tile's own tabulated operator $\mathbf{H}$ to the interface values now sitting on its edges, which is the matrix-vector product from before, one per tile and all independent of each other.
+The chain only ever gives us values on the interfaces, so one step is still missing. The inside of each tile is filled in afterwards by applying that tile's own tabulated operator to the values now sitting on its edges, some of which are interface values we just solved for and some of which were prescribed to begin with. Writing $\mathbf{H}_i$ for the operator of tile $i$, $\mathbf{S}_i$ for the selection of the panels making up $\partial \Omega_{i,D}$, and $\boldsymbol{\phi}_i$ for the potential at that tile's interior collocation points, the whole pipeline is
+
+$$
+\mathbf{u} = \mathbf{N}\mathbf{R}\mathbf{f}, \qquad
+\boldsymbol{\phi}_i = \mathbf{H}_i \mathbf{S}_i \begin{pmatrix} \mathbf{u} \\ \mathbf{f} \end{pmatrix}
+$$
+
+The first is one sparse solve for the entire domain. The second is a small matrix-vector product per tile, independent of every other tile, and the only part that has to be redone if we want the solution somewhere we did not ask for it before.
 
 # What it costs in practice
 
