@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """The two figures for the blog post. Nothing diagnostic, just the pictures.
 
+They carry no titles, labels or captions on purpose: the words belong in the
+post, around the image, not burned into it.
+
     python3 blog/figures/showcase.py                  # SVG
     python3 blog/figures/showcase.py --format pdf     # or PDF, or both
 
@@ -117,9 +120,9 @@ def flow_net(theme):
     scenes = [w for w in (load('wind-circle.json'), load('wind-square.json')) if w]
     if not scenes:
         return None
-    pad, side, gap = 44, 430, 38
+    pad, side, gap = 10, 430, 22
     W = pad * 2 + side * len(scenes) + gap * (len(scenes) - 1)
-    H = pad + side + 64
+    H = pad * 2 + side
     f = Fig(W, H, 'Flow nets of the solved potential flow past a circle and a square: '
                   'streamlines crossing equipotential lines at right angles.', theme)
 
@@ -155,13 +158,6 @@ def flow_net(theme):
             f.poly([px(p) for p in o], 'bg-ink', closed=True)
             f.poly([px(p) for p in o], 's-ink', 1.6, closed=True)
         f.rect(x0, pad, side, side, 's-rule', 1.2)
-        f.text(x0, pad - 14, w['obstacle'], 't')
-        if k == 0:
-            f.line(x0 - 28, pad + side / 2, x0 - 8, pad + side / 2, 's-ink', 1.6, arrow=True)
-
-    f.text(pad, pad + side + 28, 'streamlines (blue) and equipotentials (ochre) of the solved '
-                                 'potential; they meet at right angles', 't-sm')
-    f.text(pad, pad + side + 46, 'because one is the gradient flow of the other', 't-sm')
     return f
 
 
@@ -173,8 +169,8 @@ def walks(theme):
         return None
     s = next((x for x in t if x['id'] == 'cylinder'), t[0])
     (x0, y0), (x1, y1) = s['min'], s['max']
-    pad, side = 44, 620
-    W, H = pad * 2 + side, pad + side + 86
+    pad, side = 10, 620
+    W, H = pad * 2 + side, pad * 2 + side
     sc = side / max(x1 - x0, y1 - y0)
     f = Fig(W, H, 'Every Walk on Stars path the solver ran on the cylinder scene, with the '
                   'walks of one co-edge domain picked out: each starts on that domain\'s '
@@ -235,17 +231,6 @@ def walks(theme):
         f.poly([px(q) for q in o], 'bg-ink', closed=True)
         f.poly([px(q) for q in o], 's-ink', 1.6, closed=True)
 
-    total = sum(len(p['walks']) for p in panels)
-    f.text(pad, pad - 14, f'{total} walks on {s["tiles"][0]}x{s["tiles"][1]} tiles; '
-                          f'{sum(len(p["walks"]) for p in feature)} of them picked out', 't')
-    y = pad + side + 28
-    f.circle(pad + 4, y - 4, 3.4, 'f-mc')
-    f.text(pad + 14, y, 'start: a collocation point on the shared interface', 't-sm')
-    f.circle(pad + 360, y - 4, 2.6, 'f-det')
-    f.text(pad + 370, y, 'end: absorbed on a neighbour', 't-sm')
-    f.text(pad, y + 20, 'the tinted pair of tiles is one co-edge domain. Its walks never leave '
-                        'it, which is why they', 't-sm')
-    f.text(pad, y + 38, 'stay short; the coupling between domains is left to the linear solve.', 't-sm')
     return f
 
 
