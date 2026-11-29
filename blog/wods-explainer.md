@@ -130,6 +130,8 @@ There is a lot of further discussion to be had when it comes to the discretizati
 
 Practically speaking, both this implementation and the paper use a square tiling approach to the domain. However, as stressed in the paper, the method does generalize to practically any sensible tessellation procedure.
 
+This post glosses over most of the rest of it, so here is at least what is being skipped. There are two resolutions to pick rather than one, the number of tiles and the number of panels along each tile edge, and they do not behave the same way even when their product is held fixed. Panels that land inside an obstacle, or too close to one, have to be dropped, and walks that end on them get remapped to a valid neighbour, which is a small source of bias of its own. The walks also stop in a thin shell around the boundary rather than exactly on it, and that shell has to be rescaled per tile, since otherwise small tiles absorb every walk the moment it starts. None of it changes the shape of the argument above, but it is where most of the care goes in an implementation.
+
 # Visually
 
 The flow net at the top is a fairly flattering view, since the potential is the quantity the solver estimates and it comes out smooth. The wind speed is a different matter, because to get it we have to take differences of $\phi$, and differencing amplifies whatever noise is in there.
