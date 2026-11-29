@@ -4,8 +4,9 @@
 Two tiles sharing an interface. Walks start on that interface, which is why
 the pair has to be taken together: on its own the interface is a boundary of
 both tiles, and a walk starting on a boundary has already finished. The
-surrounding outline is cut into panels, and the bars outside it are the tally
-of where the walks ended. That tally is the row of the transition matrix.
+surrounding outline is cut into panels, and each panel is drawn at a width
+set by how many walks ended on it, so the boundary thickens where they land.
+That tally is the row of the transition matrix.
 
 The walks are real Walk on Spheres paths in the rectangle, only the geometry
 is a cartoon. Eleven paths are drawn, while the bars count four hundred, so
@@ -27,10 +28,10 @@ from svgkit import Fig  # noqa: E402
 DEFAULT_OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'figures')
 
 # The co-edge domain, in figure coordinates: two tiles meeting at MID.
-X0, X1, Y0, Y1 = 74.0, 474.0, 46.0, 306.0
+X0, X1, Y0, Y1 = 16.0, 446.0, 16.0, 231.0   # two 215 x 215 tiles
 MID = 0.5 * (X0 + X1)
 START = (MID, 0.5 * (Y0 + Y1))
-PER_SIDE = 5          # panels per half-edge, so 6 outline segments * 5
+PER_SIDE = 5          # panels per half-edge, all the same length
 EPS = 2.0
 
 
@@ -81,13 +82,11 @@ def which_panel(pt, cells):
 
 
 def figure(theme):
-    f = Fig(548, 372, 'Walks starting on the interface shared by two tiles, with their exits '
+    f = Fig(462, 247, 'Walks starting on the interface shared by two tiles, with their exits '
                       'tallied into the panels of the surrounding outline.', theme)
     cells = panels()
 
-    # The co-edge domain: two tiles, tinted, with the shared interface between.
-    f.rect(X0, Y0, X1 - X0, Y1 - Y0, 'bg-mc')
-    f.rect(X0, Y0, X1 - X0, Y1 - Y0, 's-rule', 1.2)
+    f.rect(X0, Y0, X1 - X0, Y1 - Y0, 'bg-mc', opacity=0.55)
 
     # Tally a few hundred walks, draw a handful.
     rng = random.Random(7)
@@ -98,29 +97,23 @@ def figure(theme):
     top = max(counts)
 
     rng = random.Random(3)
-    for _ in range(11):
+    for _ in range(12):
         pts, exit_pt, _ = walk(rng, False)
-        f.poly(pts, 's-mc', 1.0, opacity=0.7)
-        f.circle(*exit_pt, 2.6, 'f-mc')
+        f.poly(pts, 's-mc', 0.8, opacity=0.4)
+        f.circle(*exit_pt, 1.8, 'f-mc', opacity=0.85)
 
-    # Panel divisions, and the tally standing outside each panel.
+    # The outline carries the tally: each panel is drawn at a width set by how
+    # many walks ended on it, so the boundary thickens where they land.
     for (a, b, n), c in zip(cells, counts):
-        for e in (a, b):
-            f.line(e[0], e[1], e[0] + 7 * n[0], e[1] + 7 * n[1], 's-rule', 1.0)
-        h = 26.0 * c / top
-        mx, my = 0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])
-        wx, wy = abs(b[0] - a[0]), abs(b[1] - a[1])
-        if n[1]:                                   # bottom or top panel
-            y = my + (3 if n[1] > 0 else -3 - h)
-            f.rect(mx - wx / 2 + 3, y, wx - 6, h, 'f-mc', opacity=0.8)
-        else:
-            x = mx + (3 if n[0] > 0 else -3 - h)
-            f.rect(x, my - wy / 2 + 3, h, wy - 6, 'f-mc', opacity=0.8)
+        f.line(a[0], a[1], b[0], b[1], 's-rule', 1.0)
+        if c:
+            f.line(a[0], a[1], b[0], b[1], 's-mc', 0.8 + 5.0 * c / top, opacity=0.9)
+        f.line(a[0], a[1], a[0] + 4 * n[0], a[1] + 4 * n[1], 's-rule', 1.0)
 
     # The shared interface, and the point the walks start from.
-    f.line(MID, Y0, MID, Y1, 's-mc', 2.4)
-    f.circle(*START, 6.0, 'f-paper')
-    f.circle(*START, 4.0, 'f-det')
+    f.line(MID, Y0, MID, Y1, 's-mc', 1.6, dash='4 3')
+    f.circle(*START, 5.5, 'f-paper')
+    f.circle(*START, 3.6, 'f-det')
     return f
 
 
