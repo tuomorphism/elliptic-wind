@@ -11,7 +11,7 @@ In this blog post, we will explore a very classical partial differential equatio
 
 # Problem
 
-Let's take this as our main problem of interest, we consider a two dimensional plane as our domain, $\Omega \subset \mathbb{R}^2$ with an incompressible and rotation-free "fluid" (in this case wind) flowing through it. Being rotation-free is what lets us write the velocity field $u: \Omega \to \mathbb{R}^2$ as the gradient of a potential $\phi: \Omega \to \mathbb{R}, \ \nabla \phi = u$, and being incompressible, $\nabla \cdot u = 0$, is what turns that potential into a harmonic function.
+Let's take this as our main problem of interest, we consider a two dimensional plane as our domain, $\Omega \subset \mathbb{R}^2$ with an incompressible and rotation-free "fluid" (in this case wind) flowing through it. Therefore, the function is a vector field $u: \Omega \to \mathbb{R}^2$ which we can express as the gradient of a potential $\phi: \Omega \to \mathbb{R}, \ \nabla \phi = u$. The potential exists because the flow is rotation-free, and it is harmonic because the flow is incompressible, $\nabla \cdot u = 0$.
 
 Formally, we are looking for a solution to a problem
 
@@ -29,19 +29,19 @@ Essentially the equations mean that the fluid has no sources or sinks inside the
 
 Interpreted physically, these mean in essence that the wind is streaming around obstacles, with no vortices. For simplicity, we take that the outer frame is a square $[0, L_x] \times [0, L_y]$, with lower left coordinate at the origin $(0, 0)$, and $\Omega$ is that square with the obstacles cut out of it.
 
-Realistically, this toy model does not model an actual wind flow, but it serves as a good macro-level approximation of wind, let's say around large buildings, streets, and across the sea. The one thing worth keeping in mind throughout is that potential flow is symmetric front to back around every obstacle, so there is no wake behind anything. What we get is a picture of blockage and channelling, not of turbulence.
+Realistically, this toy model does not model an actual wind flow, but it serves as a good macro-level approximation of wind, let's say around large buildings, streets, and across the sea. One caveat, since it comes back later: potential flow is symmetric front to back around every obstacle, so there are no wakes in any of these pictures. Essentially we get blockage and channelling, and nothing about turbulence.
 
 ## Visualization of a simple result
 
-Before any of the machinery, here is what the solver actually produces. A uniform stream enters from the left, $f(x) = U \cdot x$ on the outer frame, and we put a circle in one domain and a square in the other.
+Before getting into the machinery, here is what the solver produces. A uniform stream enters from the left, so $f(x) = U \cdot x$ on the outer frame, and we put a circle in one domain and a square in the other.
 
 ![Flow nets past a circle and a square: streamlines in blue, equipotentials in ochre](figures/flow-net.svg)
 
-The blue curves are streamlines, the ochre ones are contours of the potential $\phi$ drawn every $0.125$. Together they form what is classically called a flow net, and the thing to notice is that the two families always cross at right angles. That is not a drawing trick, it falls straight out of $u = \nabla \phi$: the velocity points along the steepest ascent of the potential, which is by definition perpendicular to its level sets.
+The blue curves are streamlines and the ochre ones are contours of the potential $\phi$, drawn every $0.125$. Together they form what is classically called a flow net. The two families cross at right angles everywhere, which follows directly from $u = \nabla \phi$, since the velocity points along the steepest ascent of the potential and that direction is perpendicular to its level sets.
 
-Reading the picture is then mostly a matter of reading the spacing. Where the equipotentials bunch up, the potential is changing quickly over a short distance, which means the wind is fast — above and below each obstacle. Where they spread apart, directly in front of and behind the obstacle, the wind has slowed almost to a standstill. The square is the more violent of the two: the flow has to turn a corner rather than follow a curve, and potential flow turns a convex corner with an infinite velocity.
+Most of the information is in the spacing. Where the equipotentials bunch up, the potential changes quickly over a short distance, so the wind is fast, which happens above and below each obstacle. Where they spread apart, in front of and behind the obstacle, the wind has slowed almost to a standstill. The square does this more sharply than the circle, since the flow has to turn a corner instead of following a curve, and potential flow turns a convex corner with an infinite velocity.
 
-Worth being precise about what is real here, since it matters later. The equipotentials are drawn directly from the solved values on the solver's own grid, nothing smoothed. The streamlines are one step removed: we take differences of the potential to get a velocity, and then integrate through that. They come out smooth because $\phi$ is smooth, not because anything has been filtered.
+A note on what is actually being plotted, since it matters later. The equipotentials come straight from the solved values on the solver's own grid, with no smoothing. The streamlines are one step removed: we take differences of the potential to get a velocity and then integrate through that. They come out smooth because $\phi$ is smooth, not because anything has been filtered.
 
 # Solution pipeline
 
@@ -55,7 +55,7 @@ $$
 \phi(x) = \int_{\partial \Omega_D} P^\Omega(x, z)f(z) \ dz
 $$
 
-where $P^\Omega(x, \cdot)$ denotes the Poisson kernel defined on the Dirichlet part of the boundary. This kernel defines a probability distribution there, and the probabilistic reading of it is the one to hold on to: $P^\Omega(x, \cdot)$ is the density of the point at which a Brownian particle released at $x$ first hits the boundary. The obstacles do not appear in the integral because nothing is absorbed on them — a particle meeting a wall reflects off it and carries on.
+where $P^\Omega(x, \cdot)$ denotes the Poisson kernel defined on the Dirichlet part of the boundary. This kernel defines a probability distribution there. Probabilistically, $P^\Omega(x, \cdot)$ is the density of the point where a Brownian particle released at $x$ first hits the boundary. The obstacles do not show up in the integral at all, since nothing is absorbed on them, a particle meeting a wall just reflects and carries on.
 
 This Poisson kernel is not known generally for arbitrary geometries, however as the paper notes, this kernel can be approximated by running a sampler like Walk-On-Spheres or Walk-On-Stars.
 
@@ -75,7 +75,7 @@ $$
 H_{ij} \approx \int_{\Gamma_j}  P^\Omega(x_i, z)\ dz
 $$
 
-where $\Gamma_j$ denotes the collocation panel and $x_i$ is the discretized interior point. In other words, the operator is approximated by cutting the boundary into panels and asking, for each interior point, how much of the first-exit probability lands on each panel. In practice that is done by running a pile of walks from $x_i$ and simply counting which panel each one ended on.
+where $\Gamma_j$ denotes the collocation panel and $x_i$ is the discretized interior point. In other words, the operator is approximated by cutting the boundary into panels and asking, for each interior point, how much of the first-exit probability lands on each panel. Practically speaking this is done by running a large number of walks from $x_i$ and counting which panel each one ends on.
 
 Assuming that $f$ is piecewise constant across each panel, we can obtain this formula for the estimated discrete solution operator
 
@@ -85,7 +85,7 @@ $$
 
 for $i = 1, 2, \dots, n$ and the estimated solution operator matrix $H \in \mathbb{R}^{n \times m}$. As the paper states, this means that we can evaluate the solution for any boundary data with a simple matrix-vector product.
 
-It is worth being honest that the piecewise constant assumption is a choice rather than a fact. Real boundary data is not constant across a panel, and collapsing it onto the panel centre is where the method picks up a bias which, unlike the Monte Carlo noise, does not shrink no matter how many walks we throw at it. Refining the panels is the only thing that helps.
+The piecewise constant assumption is a choice rather than a fact, and it does have a cost. Real boundary data is not constant across a panel, and collapsing it onto the panel centre introduces a bias which, unlike the Monte Carlo noise, does not shrink however many walks we run. Refining the panels is the only thing that helps.
 
 Then, if we examine this approximation of the solution operator row-wise, we note that it has
 
@@ -96,13 +96,13 @@ H_{ij} &\geq 0 \\
 \end{aligned}
 $$
 
-for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the connection can be made that $H_i$ is a probability distribution over the different faces $\Gamma_j$. This is really the hinge of the whole method, and it is worth noticing that it only holds because we estimated the row by counting: every walk ends on exactly one panel, so the counts cannot come out negative and they cannot sum to anything other than one.
+for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the connection can be made that $H_i$ is a probability distribution over the different faces $\Gamma_j$. This only holds because we estimated the row by counting. Every walk ends on exactly one panel, so the counts cannot come out negative and cannot sum to anything other than one.
 
-There is one catch before we can make a chain out of this, and it is worth spelling out. Once we cut the domain into tiles, the cuts themselves become boundaries, and a point sitting on a boundary has already exited — there is nothing left to sample. The paper gets around this with a second, overlapping decomposition, the co-edge cover: for every interface we take the union of the two tiles sharing it, so that the interface now lies in the *interior* of that small domain. Walks started on it then have somewhere to go, and where they land gives us a row of transition probabilities onto the neighbouring interfaces.
+There is one catch before we can make a chain out of this. Once we cut the domain into tiles, the cuts themselves become boundaries, and a point sitting on a boundary has already exited, so there is nothing left to sample. The paper handles this with a second, overlapping decomposition called the co-edge cover: for every interface we take the union of the two tiles sharing it, so that the interface now lies in the interior of that smaller domain. Walks started on it then have somewhere to go, and where they land gives us a row of transition probabilities onto the neighbouring interfaces.
 
 ![One row of the transition matrix beside the response of the whole domain to a single boundary panel](figures/markov.svg)
 
-The left panel is one such row, measured from sixteen thousand walks started at the single highlighted point. All 48 targets sit inside the two tiles sharing that interface, and the probabilities sum to 1.00, with the largest single one being only 0.075 — the mass spreads out rather than concentrating anywhere. This is the local, cheap, measured object, and it is the only place Monte Carlo is involved at all.
+The left panel is one such row, measured from sixteen thousand walks started at the highlighted point. All 48 targets sit inside the two tiles sharing that interface, the probabilities sum to 1.00, and the largest single one is only 0.075, so the mass spreads out rather than concentrating anywhere. Everything stochastic in the method happens at this level, inside one pair of tiles at a time.
 
 Skipping over some of the details, stacking those rows gives us an absorbing Markov chain. Its transient states are the unknown interface values, and its absorbing states are the panels on the physical boundary, where $f$ is already known. Splitting the transition matrix into the transient-to-transient block $Q$ and the transient-to-absorbing block $R$, the value at every interface satisfies
 
@@ -116,34 +116,34 @@ $$
 \mathbf{u}_i := \mathbb{E}[f(X_T) \mid X_0 = x_i]
 $$
 
-is the expected boundary value a walk started at interface point $x_i$ eventually lands on, for the Markov chain process $X_t$. Writing $N = (I - Q)^{-1}$, which is the fundamental matrix of the chain, the global solution operator is $\mathbf{H}_\text{global} = NR$.
+is the expected boundary value that a walk started at interface point $x_i$ ends up with, for the Markov chain process $X_t$. Writing $N = (I - Q)^{-1}$, which is the fundamental matrix of the chain, the global solution operator is $\mathbf{H}_\text{global} = NR$.
 
-The right panel of the figure above is one column of exactly that operator: we have switched on unit data at a single panel on the left edge and left every other boundary panel at zero. The response spreads out over the whole domain and bends around the obstacle, falling from $0.51$ next to the source down through four decades, which is why the colour scale there is logarithmic. The contrast between the two panels is the point of the method. On the left, one step, measured, local. On the right, every step at once, obtained not by simulating anything but by solving a sparse linear system.
+The right panel of the figure is one column of exactly that operator. We have switched on unit data at a single panel on the left edge and left every other boundary panel at zero. The response spreads over the whole domain and bends around the obstacle, falling from $0.51$ next to the source down through four decades, which is why that colour scale is logarithmic. Essentially both panels show the same operator, one at the level of a single step which we measured with walks, and the other with all of the steps already composed, which we never simulated but got out of a sparse linear solve.
 
-That is the trade in one sentence: the deterministic solve replaces simulating the discrete walks exactly, so it contributes no variance of its own, and in exchange we accept the fixed panel bias from earlier.
+The trade here is that the deterministic solve replaces simulating the discrete walks exactly, so it contributes no variance of its own, and in exchange we accept the fixed panel bias from earlier.
 
-One more thing is needed to get back to a picture. The chain only ever gave us values on the interfaces. The inside of each tile is filled in afterwards, by applying that tile's own tabulated operator $\hat{H}$ to the interface values now sitting on its edges — the matrix-vector product from the previous section, one per tile, all independent of each other.
+The chain only ever gives us values on the interfaces, so one step is still missing. The inside of each tile is filled in afterwards by applying that tile's own tabulated operator $\hat{H}$ to the interface values now sitting on its edges, which is the matrix-vector product from the previous section, one per tile and all independent of each other.
 
 ## Note on discretization
 
-There is a lot of further discussion to be had when it comes to the discretization pipeline. Essentially, each tile inherits whatever physical boundary happens to pass through it, and the cuts introduced by the decomposition become *artificial* Dirichlet boundaries — artificial in the sense that nobody prescribed values there, they are unknowns we have to solve for, but they behave like Dirichlet boundaries as far as the local walks are concerned. The Neumann conditions on the obstacles stay exactly as they were.
+There is a lot of further discussion to be had when it comes to the discretization pipeline. Essentially, each tile inherits whatever physical boundary happens to pass through it, and the cuts introduced by the decomposition become artificial Dirichlet boundaries. They are artificial in the sense that nobody prescribed values there, they are unknowns we have to solve for, but as far as the local walks are concerned they behave like Dirichlet boundaries. The Neumann conditions on the obstacles stay exactly as they were.
 
 Practically speaking, both this implementation and the paper use a square tiling approach to the domain. However, as stressed in the paper, the method does generalize to practically any sensible tessellation procedure.
 
 # Visually
 
-The flow net at the top was deliberately a flattering view, because the potential is the quantity the solver actually estimates and it comes out smooth. The wind speed is a different matter: to get it we have to take differences of $\phi$, and differencing amplifies whatever noise is in there.
+The flow net at the top is a fairly flattering view, since the potential is the quantity the solver estimates and it comes out smooth. The wind speed is a different matter, because to get it we have to take differences of $\phi$, and differencing amplifies whatever noise is in there.
 
 ![Wind speed past a circle and a square, banded about the free stream](figures/gradient-field.svg)
 
-Blue is slower than the free stream, ochre is faster. The large-scale structure is exactly what the flow net told us to expect — stagnation in front of and behind each obstacle, acceleration above and below — but now we can see the Monte Carlo underneath it. Nothing in that image is smoothed; the speckle is the honest residue of having estimated the potential by random walks and then differentiated it.
+Blue is slower than the free stream and ochre is faster. The large-scale structure is the same thing the flow net showed, stagnation in front of and behind each obstacle and acceleration above and below, but now the Monte Carlo is visible underneath it. Nothing in the image is smoothed, so the speckle is just what is left over from estimating the potential with random walks and then differentiating it.
 
-It is also a reasonable argument for why one would want the gradient estimated directly rather than differenced, which is one of the directions the paper leaves open.
+This is also a decent argument for estimating the gradient directly instead of differencing it, which the paper does not do, but other work in the Walk on Spheres family does.
 
 # References
 
 - Clément Jambon, Mohammad Sina Nabizadeh, Mina Konaković Luković, _Walk on Decomposed Subdomains: A Hybrid Monte Carlo–Deterministic Solver for Elliptic PDEs_, ACM Transactions on Graphics 45(4), Article 132, July 2026. [doi:10.1145/3811340](https://doi.org/10.1145/3811340), open access under CC BY 4.0. [Project page](https://clementjambon.github.io/wods).
-- Mervin E. Muller, _Some continuous Monte Carlo methods for the Dirichlet problem_, 1956 — the original Walk on Spheres.
+- Mervin E. Muller, _Some continuous Monte Carlo methods for the Dirichlet problem_, 1956. The original Walk on Spheres.
 - Rohan Sawhney, Keenan Crane, _Monte Carlo Geometry Processing_, SIGGRAPH 2020.
-- Rohan Sawhney, Bailey Miller, Ioannis Gkioulekas, Keenan Crane, _Walk on Stars_, SIGGRAPH 2023 — the Neumann treatment this all rests on.
-- Peter G. Doyle, J. Laurie Snell, _Random Walks and Electric Networks_, 1984 — the Markov chain and potential theory correspondence.
+- Rohan Sawhney, Bailey Miller, Ioannis Gkioulekas, Keenan Crane, _Walk on Stars_, SIGGRAPH 2023. The Neumann treatment this all rests on.
+- Peter G. Doyle, J. Laurie Snell, _Random Walks and Electric Networks_, 1984. The Markov chain and potential theory correspondence.
