@@ -2,7 +2,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use wods_geom::Vec2;
 
-use crate::{walk, walk_rng, McError, Problem, StreamKey, WalkConfig};
+use crate::{McError, Problem, StreamKey, WalkConfig, walk, walk_rng};
 
 /// Monte Carlo estimate of `u(x)` from independent walks.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,13 +58,7 @@ impl Acc {
 }
 
 /// Estimate `u(x)` with `samples` walks (≥ 2), parallel over fixed-size chunks.
-pub fn estimate_point(
-    problem: &Problem<'_>,
-    cfg: &WalkConfig,
-    x: Vec2,
-    samples: u64,
-    key: StreamKey,
-) -> Result<Estimate, McError> {
+pub fn estimate_point(problem: &Problem<'_>, cfg: &WalkConfig, x: Vec2, samples: u64, key: StreamKey) -> Result<Estimate, McError> {
     cfg.validate()?;
     if samples < 2 {
         return Err(McError::InvalidConfig("need at least 2 samples for a variance estimate"));

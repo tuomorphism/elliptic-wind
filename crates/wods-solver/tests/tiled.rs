@@ -154,3 +154,77 @@ fn solves_are_reproducible() {
         assert_eq!(x.values, y.values);
     }
 }
+
+/// The wind test: a uniform stream `φ = U·x` on the box, a zero-flux obstacle
+/// inside. Checked two ways that need no reference solver.
+///
+/// *Symmetry.* The data and the geometry are symmetric in `y` and antisymmetric
+/// in `x`, so the solution must be too. Mirrored collocation points have
+/// different random streams, so this holds only up to Monte Carlo noise — which
+/// is exactly what makes it a useful independent check of the assembly, the
+/// masking and the solve.
+///
+/// *Truncation.* Imposing `φ = U·x` on a finite box is not the infinite-domain
+/// problem: the cylinder's disturbance decays like `1/r` and is clamped to zero
+/// at the box. The error against the exact exterior potential is therefore
+/// bounded well above the discretisation error, and that gap is the price of
+/// the box, not a bug.
+#[test]
+fn uniform_stream_past_a_cylinder() {
+    const A: f64 = 0.5;
+    let (tiles, panels) = (6usize, 8usize);
+    let stream = |p: Vec2| p.x;
+    let disk = Polygon::regular(Vec2::ZERO, A, 128).unwrap();
+    let obstacles = [disk];
+    let scene = Scene { min: Vec2::splat(-2.0), max: Vec2::splat(2.0), obstacles: &obstacles, dirichlet: &stream, data_version: 0 };
+    let s = TiledSolver::solve(scene, config(tiles, panels, 32f64.sqrt(), 2048)).unwrap();
+
+    // Assemble the N × N collocation grid.
+    let n = tiles * panels;
+    let mut phi = vec![None; n * n];
+    for t in s.interior_field().unwrap() {
+        let [ti, tj] = t.tile;
+        for (k, v) in t.values.iter().enumerate() {
+            phi[(tj * panels + k / panels) * n + ti * panels + k % panels] = *v;
+        }
+    }
+
+    let mut mirror_y = Vec::new();
+    let mut mirror_x = Vec::new();
+    for j in 0..n {
+        for i in 0..n {
+            let me = phi[j * n + i];
+            if let (Some(a), Some(b)) = (me, phi[(n - 1 - j) * n + i]) {
+                mirror_y.push((a - b).abs()); // φ(x, −y) = φ(x, y)
+            }
+            if let (Some(a), Some(b)) = (me, phi[j * n + (n - 1 - i)]) {
+                mirror_x.push((a + b).abs()); // φ(−x, y) = −φ(x, y)
+            }
+        }
+    }
+    // The median is the statistic to trust: the max is set by a handful of
+    // points next to the wall, where masking tie-breaks differ between
+    // mirrored positions.
+    let check = |v: &mut Vec<f64>, what: &str| {
+        v.sort_by(f64::total_cmp);
+        let (med, max) = (v[v.len() / 2], v[v.len() - 1]);
+        eprintln!("wind: {what} over {} pairs, median {med:.3e}, max {max:.3e}", v.len());
+        assert!(med < 1.5e-2, "{what}: median {med:.3e}");
+        assert!(max < 1e-1, "{what}: max {max:.3e}");
+    };
+    check(&mut mirror_y, "y-symmetry defect");
+    check(&mut mirror_x, "x-antisymmetry defect");
+
+    // The finite box costs more error than the discretisation does.
+    let exact = |p: Vec2| p.x * (1.0 + A * A / p.length_squared());
+    let errs: Vec<f64> = (0..n * n)
+        .filter_map(|k| {
+            let p = Vec2::splat(-2.0) + Vec2::new((k % n) as f64 + 0.5, (k / n) as f64 + 0.5) * (4.0 / n as f64);
+            Some(phi[k]? - exact(p))
+        })
+        .collect();
+    let rmse = (errs.iter().map(|e| e * e).sum::<f64>() / errs.len() as f64).sqrt();
+    eprintln!("wind: rmse vs the exact exterior potential {rmse:.3e} (truncation included)");
+    assert!(rmse < 1.5e-1, "rmse {rmse:.3e} against the exact exterior potential");
+    assert!(rmse > 1e-2, "rmse {rmse:.3e} is suspiciously small for a truncated box");
+}

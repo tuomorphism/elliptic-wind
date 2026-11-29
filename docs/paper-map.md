@@ -48,6 +48,7 @@ The code keeps its own names for two of the paper's objects.
 | §6.2 | `ε` rescaled per tile (`ε/T`), without which small tiles absorb walks immediately | `SolverConfig::local_walk` |
 | §6.3, Fig. 11 | The `N = T × B` trade-off between a large sparse system and large local operators | exposed as `nx`/`ny` and `panels`; **not benchmarked across the range** |
 | §7, Fig. 3 | Local geometry edits re-tabulate only the affected operators | `cache` module; `crates/wods-solver/tests/cache.rs` |
+| §7, Fig. 4 | Potential flow with Dirichlet values interpolated along the horizontal axis, streamlines traced on the computed field | `wods wind` (`crates/wods-cli/src/wind.rs`), one obstacle rather than a city; test `uniform_stream_past_a_cylinder` |
 | App. A | WoS/WoSt trajectories sample the Poisson kernel (martingale + optional stopping); hit counting is unbiased for panel mass | relied on, not re-proved |
 | App. E | Alternative masking that keeps partially covered panels | **not implemented**; the simple masking of §6.2 is what runs |
 
@@ -89,6 +90,7 @@ All in `crates/*/tests/`, run with `cargo test --workspace`.
 | Panels inside or near obstacles are masked; valid ones are not | `collocation_points_in_obstacles_are_masked` |
 | Exits bin to the containing panel, and remap off masked ones | `exit_map_bins_to_the_containing_panel` |
 | Error falls with the sample count | `error_shrinks_with_samples` |
+| The wind solve is symmetric in `y` and antisymmetric in `x`, as its data is | `uniform_stream_past_a_cylinder` |
 | Edits recompute exactly the affected domains, bit-identically | `crates/wods-solver/tests/cache.rs` (7 tests) |
 
 Measured, at 512 walks per panel: panel RMSE `1.1e-2` on the unit square
@@ -112,6 +114,14 @@ potentials of order 1 and 2.5 respectively.
 * **No independent reference beyond closed forms.** There is no FEM, FDM or
   boundary-element comparison, so nothing here supports a claim about relative
   accuracy or speed.
+* **Velocity is differenced, not estimated.** `wods wind` takes `∇φ` by central
+  differences on the collocation grid, as the paper does for its streamlines.
+  That amplifies the field's Monte Carlo error by `1/h`, so refining the output
+  grid at a fixed sample count makes velocity *worse*: measured on the circle at
+  512 walks per panel, median `|Δv|` rose from `9.9e-2` at `B = 8` to `1.6e-1`
+  at `B = 16`, while the potential error fell. Raise `B` and the sample count
+  together. (A Monte Carlo gradient estimator is not in the paper; one is on the
+  `extensions` branch.)
 * **2D only**, as in the paper's experiments.
 
 ## Not in this repo

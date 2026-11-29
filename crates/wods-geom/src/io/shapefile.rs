@@ -107,8 +107,9 @@ pub fn read_shapefile(path: impl AsRef<Path>) -> Result<ShapefileData, GeomError
         let (nparts, npts) = (nparts as usize, npts as usize);
         let parts: Vec<usize> = (0..nparts).map(|k| r.i32_le(c + 44 + 4 * k).map(|v| v as usize)).collect::<Result<_, _>>()?;
         let p0 = c + 44 + 4 * nparts;
-        let pts: Vec<Vec2> =
-            (0..npts).map(|k| Ok(Vec2::new(r.f64_le(p0 + 16 * k)?, r.f64_le(p0 + 16 * k + 8)?))).collect::<Result<_, GeomError>>()?;
+        let pts: Vec<Vec2> = (0..npts)
+            .map(|k| Ok(Vec2::new(r.f64_le(p0 + 16 * k)?, r.f64_le(p0 + 16 * k + 8)?)))
+            .collect::<Result<_, GeomError>>()?;
         let mut rings = Vec::with_capacity(nparts);
         for k in 0..nparts {
             let (s, e) = (parts[k], if k + 1 < nparts { parts[k + 1] } else { npts });

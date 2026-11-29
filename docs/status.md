@@ -39,6 +39,38 @@ target/release/wods viz-tiled
 # laplace:  T=3 B=8 N=24,  96 unknown panels, RMSE 1.07e-2
 ```
 
+And the wind test, `wods wind` — a uniform stream past a circle or a square,
+the paper's Fig. 4 setup on one obstacle. At the defaults (`T = B = 8`,
+512 walks per panel, box ±2, obstacle half-size 0.5):
+
+```
+potential vs the exact exterior solution: rmse 6.3e-2 with uniform-stream data,
+                                          rmse 2.6e-2 with the exact data
+                                          (so the finite box costs about 2.4x)
+velocity, central differences:            median |Δv| 9.9e-2 of the free stream
+flow through the wall, 3 cells out:       0.227, against 0.226 for the exact field
+```
+
+Three things that run surfaced and are worth remembering.
+
+- **The truncated box dominates.** Raising the sample count shrinks the
+  discretisation error but not the truncation, so the gap widens: at 512 walks
+  per panel the box costs 2.4× the discretisation error, at 4096 it costs 10×.
+  Accuracy against the true exterior problem is bounded by the box, not the
+  budget.
+- **Box size and resolution trade off.** At fixed `N = 64`, enlarging the box
+  halves the truncation error once (rmse 6.1e-2 at ±2 → 3.0e-2 at ±4, matching
+  the `1/r` decay) and then loses again (4.4e-2 at ±8), because the cells grow
+  and the discretisation error with them (1.1e-2 → 2.7e-2 with exact data).
+  Grow the box and `N` together; ±4 at `N = 64` is about the sweet spot for a
+  radius-0.5 obstacle.
+- **Two metrics that mislead if read alone.** Velocity error is set by
+  `1/h ×` the field's Monte Carlo error, so refining `B` alone makes velocity
+  worse even as the potential improves. And `|v·n|/|v|` in a band near the wall
+  is not expected to vanish — the condition holds *on* the wall — so it means
+  something only against a reference field's value at the same points (0.205
+  computed vs 0.226 exact).
+
 ## Open items, in order
 
 1. **Stratified start sampling.** The paper draws walk start points by

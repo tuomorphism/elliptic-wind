@@ -63,6 +63,23 @@ cylinder: T=4 B=8 N=32, 176 unknown panels, RMSE 2.35e-2, solve 0.1s, field 0.2s
 laplace:  T=3 B=8 N=24,  96 unknown panels, RMSE 1.07e-2, solve 0.0s, field 0.0s
 ```
 
+A wind test — uniform stream left to right past one obstacle, which is the
+paper's own city setup (§7: Dirichlet values interpolated along the horizontal
+axis) on a single obstacle:
+
+```sh
+target/release/wods wind --obstacle circle --out out/wind-circle.json
+target/release/wods wind --obstacle square --tiles 8 --panels 8 --samples 4096
+```
+
+For the circle the exact exterior potential is known, so the run prices the
+finite box: imposing `φ = U·x` on it clamps a disturbance that really decays
+like `1/r`, which costs about 2.4× the discretisation error at the default
+settings. Velocity comes from central differences on the collocation grid —
+the same way the paper traces its streamlines — so note that halving the grid
+spacing doubles the noise it amplifies: raise `--panels` and `--samples`
+together, never `--panels` alone.
+
 `wods footprints <shapefile>` loads building footprints, merges shared walls and
 reports the result; it is a geometry utility, not part of the solve. Full list:
 `wods --help`.

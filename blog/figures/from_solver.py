@@ -38,6 +38,23 @@ ERR_DARK = {'e0': '#84a9ff', 'e1': '#6a84c0', 'e2': '#3b4556', 'e3': '#222a36',
             'e4': '#5a4526', 'e5': '#b07f3d', 'e6': '#e0a95f'}
 ERR_RULES = '\n'.join(f'.e{i}{{fill:var(--e{i});stroke:none}}' for i in range(7))
 
+# Speed ramp, diverging about the free stream |U| = 1: blue sheltered, ochre
+# accelerated. Same hues as the two-colour convention, so it reads consistently.
+SPEED_LIGHT = {'v0': '#1f54c8', 'v1': '#6f88c9', 'v2': '#aab3c2', 'v3': '#d8cdb8',
+               'v4': '#c08a3e', 'v5': '#9c5f12'}
+SPEED_DARK = {'v0': '#84a9ff', 'v1': '#6a84c0', 'v2': '#4a5466', 'v3': '#6b5632',
+              'v4': '#b07f3d', 'v5': '#e0a95f'}
+SPEED_RULES = '\n'.join(f'.v{i}{{fill:var(--v{i});stroke:none}}.sv{i}{{stroke:var(--v{i});fill:none}}'
+                         for i in range(6))
+SPEED_EDGES = [0.6, 0.9, 1.0, 1.15, 1.4]
+
+
+def speed_band(v):
+    for i, e in enumerate(SPEED_EDGES):
+        if v < e:
+            return i
+    return len(SPEED_EDGES)
+
 
 def load(name):
     p = os.path.join(OUT_JSON, name)
@@ -278,8 +295,106 @@ def field_error(theme):
     return f
 
 
+# --------------------------------------------------------------------------
+def _trace(cells, n, h, mn, start, step, max_len):
+    """RK2 streamline through the velocity grid, by bilinear sampling."""
+    def sample(p):
+        gx, gy = (p[0] - mn[0]) / h - 0.5, (p[1] - mn[1]) / h - 0.5
+        i, j = int(math.floor(gx)), int(math.floor(gy))
+        fx, fy = gx - i, gy - j
+        acc, wsum = [0.0, 0.0], 0.0
+        for (di, dj, w) in ((0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)),
+                            (0, 1, (1 - fx) * fy), (1, 1, fx * fy)):
+            a, b = i + di, j + dj
+            if 0 <= a < n and 0 <= b < n and w > 0:
+                c = cells[b * n + a]
+                if c:
+                    acc[0] += w * c[1]
+                    acc[1] += w * c[2]
+                    wsum += w
+        # Need most of the stencil, else we are inside or against the wall.
+        return (acc[0] / wsum, acc[1] / wsum) if wsum > 0.6 else None
+
+    pts, p = [start], start
+    for _ in range(max_len):
+        v = sample(p)
+        if v is None:
+            break
+        sp = math.hypot(*v)
+        if sp < 1e-9:
+            break
+        mid = (p[0] + 0.5 * step * v[0] / sp, p[1] + 0.5 * step * v[1] / sp)
+        w = sample(mid)
+        if w is None:
+            break
+        sw = math.hypot(*w) or 1.0
+        p = (p[0] + step * w[0] / sw, p[1] + step * w[1] / sw)
+        if not (mn[0] <= p[0] <= mn[0] + n * h and mn[1] <= p[1] <= mn[1] + n * h):
+            break
+        pts.append(p)
+    return pts
+
+
+def wind_field(theme):
+    """Speed and streamlines for the `wods wind` scene."""
+    w = load('wind-circle.json') or load('wind-square.json')
+    if not w:
+        return None
+    n, h = w['n'], w['h']
+    mn, mx = w['min'], w['max']
+    cells = w['field']
+    W = 620
+    pad, side = 46, 520
+    H = pad + side + 118
+    f = Fig(W, H, 'Speed and streamlines of the solved potential flow past the obstacle, from '
+                  'central differences on the tabulated collocation grid.', theme)
+    f.add_css(SPEED_LIGHT, SPEED_DARK, SPEED_RULES)
+    sc = side / (mx[0] - mn[0])
+    cell = side / n
+
+    def px(p):
+        return pad + (p[0] - mn[0]) * sc, pad + side - (p[1] - mn[1]) * sc
+
+    for k, c in enumerate(cells):
+        if not c:
+            continue
+        i, j = k % n, k // n
+        b = speed_band(math.hypot(c[1], c[2]))
+        f.rect(pad + i * cell, pad + side - (j + 1) * cell, cell + 0.4, cell + 0.4, f'v{b}')
+
+    # Streamlines seeded up the inflow edge, inset from the box so the
+    # difference stencil at the seed is still central.
+    x_in = mn[0] + 1.5 * h
+    span = (mx[1] - mn[1]) - 6 * h
+    for m in range(20):
+        y = mn[1] + 3 * h + (m + 0.5) * span / 20
+        line = _trace(cells, n, h, mn, (x_in, y), 0.6 * h, 1200)
+        if len(line) > 3:
+            f.poly([px(p) for p in line], 's-ink', 1.0, opacity=0.5)
+
+    for o in w['obstacles']:
+        f.wall([px(p) for p in o])
+    f.rect(pad, pad, side, side, 's-ink', 1.4)
+    f.grid(pad, pad, side, side, w['tiles'][0], w['tiles'][1], 's-rule', 1.0, opacity=0.45)
+    f.line(pad - 30, pad + side / 2, pad - 8, pad + side / 2, 's-ink', 1.6, arrow=True)
+
+    f.text(pad, 28, f'{w["obstacle"]} obstacle, uniform stream from the left, '
+                    f'T x B = {w["tiles"][0]} x {w["panels"]} (N = {n})', 't')
+    y = pad + side + 30
+    labels = ['< 0.6', '0.6-0.9', '0.9-1.0', '1.0-1.15', '1.15-1.4', '> 1.4']
+    for i, lab in enumerate(labels):
+        f.rect(pad + i * 95, y - 9, 22, 9, f'v{i}')
+        f.text(pad + i * 95 + 27, y, lab, 't-sm')
+    f.text(pad, y + 20, 'speed, free stream = 1; faint grid = tile interfaces; '
+                        'thin lines are streamlines of the differenced field', 't-muted')
+    f.text(pad, y + 38, f'{w["samples_per_panel"]} walks per panel, {w["unknowns"]} unknown panels, '
+                        f'solve {w["solve_seconds"]:.2f}s + operators {w["field_seconds"]:.2f}s', 't-muted')
+    return f
+
+
 FIGURES = {
     'convergence': convergence,
+    'wind-field': wind_field,
     'walk-length': walk_length,
     'interface-panels': interface_panels,
     'field-error': field_error,

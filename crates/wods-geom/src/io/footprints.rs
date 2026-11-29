@@ -167,9 +167,9 @@ mod tests {
     fn touching_and_near_buildings_merge_far_ones_do_not() {
         let input = vec![
             rect(0, 0.0, 0.0, 10.0, 10.0),
-            rect(1, 10.0, 0.0, 20.0, 10.0),  // shared wall
-            rect(2, 20.2, 0.0, 30.0, 10.0),  // 20 cm sliver
-            rect(3, 40.0, 0.0, 50.0, 10.0),  // 10 m away
+            rect(1, 10.0, 0.0, 20.0, 10.0), // shared wall
+            rect(2, 20.2, 0.0, 30.0, 10.0), // 20 cm sliver
+            rect(3, 40.0, 0.0, 50.0, 10.0), // 10 m away
         ];
         let p = prepare_obstacles(&input, &PrepareConfig { origin: Some(Vec2::ZERO), ..Default::default() }).unwrap();
         assert_eq!(p.obstacles.len(), 2);

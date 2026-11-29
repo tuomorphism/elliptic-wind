@@ -6,6 +6,7 @@
 //! runs the full decomposed solve and exports its panels and tabulated field.
 
 mod tiled;
+mod wind;
 
 use std::{f64::consts::PI, fs, path::PathBuf, time::Instant};
 
@@ -46,6 +47,31 @@ enum Cmd {
         merge_gap: f64,
         #[arg(long, default_value_t = 0.05)]
         simplify: f64,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Potential flow past one obstacle in a box: uniform stream, zero-flux wall.
+    Wind {
+        /// Obstacle shape.
+        #[arg(long, value_enum, default_value_t = wind::Obstacle::Circle)]
+        obstacle: wind::Obstacle,
+        /// Obstacle half-size: the circle's radius, or half the square's side.
+        #[arg(long, default_value_t = 0.5)]
+        size: f64,
+        /// Half-width of the square domain.
+        #[arg(long, default_value_t = 2.0)]
+        half_box: f64,
+        /// Tiles per axis (the paper's T).
+        #[arg(long, default_value_t = 8)]
+        tiles: usize,
+        /// Panels per axis (the paper's B).
+        #[arg(long, default_value_t = 8)]
+        panels: usize,
+        /// Walks per collocation point.
+        #[arg(long, default_value_t = 512)]
+        samples: u64,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -319,6 +345,9 @@ fn main() -> Result<()> {
                 fs::write(&out, serde_json::to_string(&json)?)?;
                 eprintln!("wrote {}", out.display());
             }
+        }
+        Cmd::Wind { obstacle, size, half_box, tiles, panels, samples, seed, out } => {
+            wind::run(obstacle, size, half_box, tiles, panels, samples, seed, out.as_deref())?;
         }
         Cmd::VizTiled { out, samples, seed } => {
             let scenes = tiled::export(samples, seed)?;

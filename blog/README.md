@@ -28,6 +28,7 @@ together from the repo root:
 cargo build --release -p wods-cli
 target/release/wods viz          # -> out/viz.json    (convergence, walk-length)
 target/release/wods viz-tiled    # -> out/tiled.json  (walk-length, panels, field)
+target/release/wods wind --out out/wind-circle.json   # -> wind-field
 ```
 
 A figure whose input is missing is skipped with a note.
@@ -56,12 +57,15 @@ the parameters and results printed into each SVG so captions stay in sync.
 | `walk-length` | both | single-domain walk lengths as a histogram, with the decomposed solve's mean marked |
 | `interface-panels` | `out/tiled.json` | the unknowns: interface panels, prescribed box panels, panels masked by the wall, each solved panel sized by its error |
 | `field-error` | `out/tiled.json` | signed error of the tabulated interior field on the `N × N` collocation grid |
+| `wind-field` | `out/wind-circle.json` | the wind test: speed banded about the free stream, with streamlines traced through the differenced field |
 
 ## Conventions
 
 * **Colour carries meaning, in every figure.** Blue is anything estimated by
   Monte Carlo, ochre anything solved deterministically, dashed is a Neumann
-  wall. `field-error` adds a seven-band diverging ramp for signed error. State
+  wall. `field-error` adds a seven-band diverging ramp for signed error, and
+  `wind-field` a six-band ramp diverging about the free-stream speed, so blue
+  is sheltered and ochre accelerated. State
   the convention once in the post and the figures stop needing legends.
 * **Each file carries its own palette.** An `<img>`-embedded SVG gets no CSS
   from the page, so `svgkit` writes a `<style>` block with both palettes and a

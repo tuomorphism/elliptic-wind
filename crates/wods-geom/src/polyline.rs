@@ -1,4 +1,4 @@
-use crate::{cross, GeomError, Segment, Vec2};
+use crate::{GeomError, Segment, Vec2, cross};
 
 /// Open or closed chain of vertices with no zero-length edges.
 /// A closed polyline has an implicit edge `v[n-1] → v[0]`.
