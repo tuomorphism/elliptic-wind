@@ -36,11 +36,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 OUT_JSON = os.path.join(ROOT, 'out')
 DEFAULT_OUT = os.path.join(ROOT, 'blog', 'figures')
 
-# Sequential blue for the response, which is positive and spans four decades.
-RESP_LIGHT = {'r0': '#eef2fb', 'r1': '#cfdcf6', 'r2': '#a7c0ee',
-              'r3': '#6f93de', 'r4': '#3a63cb', 'r5': '#17307a'}
-RESP_DARK = {'r0': '#161d2b', 'r1': '#1f2e49', 'r2': '#2d4873',
-             'r3': '#4670b4', 'r4': '#6f9ae0', 'r5': '#a8c8ff'}
+# Sequential ochre for the response, which is positive and spans four decades.
+# Magnitude is drawn in this hue wherever it is filled, as in the speed
+# figure, so blue is left to mean geometry and the Monte Carlo itself.
+# The top two steps are the speed figure's v4 and v5 exactly, so the two
+# figures share the hue rather than merely approximate it.
+RESP_LIGHT = {'r0': '#fcf8f1', 'r1': '#f2e5cb', 'r2': '#e5cc9c',
+              'r3': '#d2ad6b', 'r4': '#c08a3e', 'r5': '#9c5f12'}
+RESP_DARK = {'r0': '#221c13', 'r1': '#302716', 'r2': '#48381c',
+             'r3': '#6f5527', 'r4': '#b07f3d', 'r5': '#e0a95f'}
 EDGES = [0.001, 0.003, 0.01, 0.03, 0.1]
 
 
