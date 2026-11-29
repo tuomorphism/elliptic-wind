@@ -25,13 +25,11 @@ $$
 
 where the boundary is split into two parts: $\partial \Omega_D$, the outer frame of the domain where we prescribe the values ourselves, and $\partial \Omega_N$, the obstacles sitting inside it. For simplicity, we take that the domain is a square $[0, L_x] \times [0, L_y]$, with lower left coordinate at the origin $(0, 0)$, and $\Omega$ is that square with the obstacles cut out of it.
 
-Interpreted physically, the equations state that the wind is streaming around obstacles, with no vortices. Furthermore, the amount of fluid stays constant, and outside of the domain the fluid behaves in a very simple manner, stated by our boundary condition.
-
-Realistically, this toy model does not model an actual wind flow, but it serves as a good macro-level approximation of wind, let's say around large buildings, streets, and across the sea. What it drops is worth seeing before anything else.
+Interpreted physically, the equations state that the wind is streaming around obstacles, with no vortices. Furthermore, the amount of fluid stays constant, and outside of the domain the fluid behaves in a very simple manner, stated by our boundary condition. Realistically, this toy model does not model an actual wind flow, but it serves as a good macro-level approximation of wind, let's say around large buildings, streets, and across the sea.
 
 ![Potential flow past a cylinder beside a sketch of the separated flow it leaves out](figures/wake.svg)
 
-The right panel is what viscosity actually does, the flow separates near the shoulders and recirculates behind the body. Potential flow has no way of producing this, so our solution comes out identical upstream and downstream, and whatever it says behind an obstacle is decoration. That panel is drawn rather than simulated, since there is no Navier-Stokes solver in this project.
+The right panel is how a real fluid actually behaves, the flow separates near the shoulders and recirculates behind the body. Our only potential flow model has no way of producing this, so our solution comes out identical upstream and downstream.
 
 # A first look at the result
 
@@ -39,11 +37,11 @@ Before getting into the details of the paper, here is what the implemented solve
 
 ![Flow nets past a circle and a square: streamlines in blue, equipotentials in ochre](figures/flow-net.svg)
 
-Streamlines and equipotentials together make what is classically called a flow net, and the two families always cross at right angles since $u = \nabla \phi$. Most of the information is in the spacing: tight contours above and below each obstacle mean fast wind, wide gaps in front of and behind it mean the flow has nearly stopped. The square does this more sharply than the circle, since potential flow turns a convex corner with an infinite velocity.
+Streamlines and equipotentials together make what is classically called a flow net, and the two families always cross at right angles since $u = \nabla \phi$. Most of the information is in the spacing: tight contours above and below each obstacle mean fast wind, wide gaps in front of and behind it mean the flow has nearly stopped. Note that in the square case we have these "singularities" in the equipotentials due to the straight corners.
 
-# Solution pipeline
+# 
 
-## From the PDE to a matrix
+## From the PDE to a Markov Chain
 
 We could spend pages and pages discussing the theory of elliptic partial differential equations. Therefore, to spare some sense of sanity, here are the main ingredients from the paper, explaining the intuitive idea and the general connections which we will exploit.
 
@@ -100,7 +98,7 @@ Walks started on the interface now have somewhere to go, and tallying where they
 
 Practically speaking, both this implementation and the paper use a square tiling approach to the domain. However, as stressed in the paper, the method does generalize to practically any sensible tessellation procedure.
 
-This post glosses over most of the rest of the discretization, so here is at least what is being skipped. There are two resolutions to pick rather than one, the number of tiles and the number of panels along each tile edge, and they do not behave the same way even when their product is held fixed. Panels that land inside an obstacle, or too close to one, have to be dropped, and walks that end on them get remapped to a valid neighbour, which is a small source of bias of its own. The walks also stop in a thin shell around the boundary rather than exactly on it, and that shell has to be rescaled per tile, since otherwise small tiles absorb every walk the moment it starts. None of it changes the shape of the argument, but it is where most of the care goes in an implementation.
+There is plenty more to the discretization than this: picking the two resolutions, dropping panels that fall inside obstacles, stopping the walks in a shell around the boundary instead of exactly on it. None of that changes the picture above, so we leave it to the paper.
 
 ## The global operator
 
