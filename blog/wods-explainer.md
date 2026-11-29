@@ -39,11 +39,7 @@ Before getting into the details of the paper, here is what the implemented solve
 
 ![Flow nets past a circle and a square: streamlines in blue, equipotentials in ochre](figures/flow-net.svg)
 
-The blue curves are streamlines and the ochre ones are contours of the potential $\phi$, drawn every $0.125$. Together they form what is classically called a flow net. The two families cross at right angles everywhere, which follows directly from $u = \nabla \phi$, since the velocity points along the steepest ascent of the potential and that direction is perpendicular to its level sets.
-
-Most of the information is in the spacing. Where the equipotentials bunch up, the potential changes quickly over a short distance, so the wind is fast, which happens above and below each obstacle. Where they spread apart, in front of and behind the obstacle, the wind has slowed almost to a standstill. The square does this more sharply than the circle, since the flow has to turn a corner instead of following a curve, and potential flow turns a convex corner with an infinite velocity.
-
-The equipotentials come straight from the solved values on the solver's own grid, with no smoothing. The streamlines are one step removed, since we take differences of the potential to get a velocity and then integrate through that, and they come out smooth because $\phi$ is smooth rather than because anything has been filtered. We come back to that difference at the end.
+Streamlines and equipotentials together make what is classically called a flow net, and the two families always cross at right angles since $u = \nabla \phi$. Most of the information is in the spacing: tight contours above and below each obstacle mean fast wind, wide gaps in front of and behind it mean the flow has nearly stopped. The square does this more sharply than the circle, since potential flow turns a convex corner with an infinite velocity.
 
 # Solution pipeline
 
