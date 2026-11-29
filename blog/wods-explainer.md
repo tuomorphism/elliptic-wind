@@ -39,17 +39,75 @@ This is the result of having a very simple
 
 ## The PDE
 
+We could spend pages and pages discussing the theory of elliptic partial differential equations. Therefore, to spare some sense of sanity, here are the main ingredients from the paper, explaining the intuitive idea and the general connections which we will exploit.
 
+As the paper notes (Eq. 5 of the paper), the solution to such a problem in our notation can be found as
+
+$$
+\phi(x) = \int_{\partial \Omega} P^\Omega(x, z)f(z) \ dz
+$$
+
+where $P^\Omega(x, \cdot)$ denotes the Poisson kernel defined on the boundary of the domain. This kernel defines a probability distribution on $\partial \Omega$. 
+
+This Poisson kernel is not known generally for arbitrary geometries, however as the paper notes, this kernel can be approximated by running a sampler like Walk-On-Spheres or Walk-On-Stars.
+
+We can also formalize the problem little further by considering an operator $\mathcal{H}$ which maps the boundary data $f$ to the solution
+
+$$
+(\mathcal{H}f)(x) = \int_{\partial \Omega} P^\Omega(x, z)f(z) \ dz
+$$
+
+this is just a fancier way of saying that the solver takes the given boundary data $f$ and maps it to the solution. However, the notion of this solution operator will come in handy when we next discuss the process of connecting this partial differential equation to Markov chains.
 
 ## The Markov Chain
 
-## Combination
+Discretizing the solution operator $\mathcal{H}$ into a matrix by estimation, the paper states that
+
+$$
+H_{ij} \approx \int_{\Gamma_j}  P^\Omega(x_i, z)\ dz
+$$
+
+where $\Gamma_j$ denotes the collocation panel and $x_i$ is the discretized interior point. In other words, the operator is approximated by sampling the solution at discrete points.
+
+Assuming that $f$ is piecewise constant, which it practically speaking is since we assume it can be discretized, we can obtain this formulae for the estimated discrete solution operator
+
+$$
+(\hat{H}f)(x_i) = \sum_{j = 1}^m H_{ij} f(z_j)
+$$
+
+for $i = 1, 2, \dots, n$ and the estimated solution operator matrix $H \in \mathbb{R}^{n \times m}$. As the paper states, this means that we can evaluate the solution for any boundary data with a simple matrix-vector product.
+
+Then, if we examine this approximation of the solution operator row-wise, we note that it has
+
+$$
+\begin{equation*}
+\begin{align*}
+H_{ij} &\geq 0 \\
+\sum_{i = j}^m H_{ij} &\approx 1  
+\end{align*}
+\end{equation*}
+$$
+
+for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the connection can be made that $H_i$ is a probability distribution over the different faces $\Gamma_j$
+
+Skipping over some of the details, we can obtain a global solution operator $\mathbf{H}_\text{global}$ which maps the discrete boundary values $\mathbf{f}$ to the expected values of the discrete internal points $\mathbf{u}_\tau = \mathbf{H}_\text{global}\mathbf{f}$, where $u(i)$ is the expected value of the walk at boundary when starting at internal collocation point $x_i$. Formally,
+
+$$
+\mathbf{u}_i := \mathbb{E}[f(X_T) | X_0 = x_i]
+$$
+
+for a Markov chain process $X_t$. $\mathbf{u}_\tau$ denotes the expected values of the transient states of $X_t$, in other words, the internal values.
+
 
 ## Note on discretization
 
 There is a lot of further discussion to be had when it comes to the discretization pipeline, essentially the paper breaks down the physical boundaries of the domain and the Neumann conditions into "artificial ones", without restrictions on the specific space tesselation procedure in mind.
 
 Practically speaking, both this implementation and the paper use a square tiling approach to the domain. However, as stressed in the paper, the method does generalize to practically any sensible tesselation procedure.
+
+# Visually
+
+
 
 # References
 
