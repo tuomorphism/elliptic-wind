@@ -49,6 +49,7 @@ STYLES = {
     's-det': {'stroke': 'det'},
     's-rule': {'stroke': 'rule'},
     's-wall': {'stroke': 'ink', 'dash': (5, 4)},
+    'f-paper': {'fill': 'paper'},
     'f-ink': {'fill': 'ink'},
     'f-mc': {'fill': 'mc'},
     'f-det': {'fill': 'det'},

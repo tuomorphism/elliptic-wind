@@ -8,6 +8,7 @@ Python 3 standard library only — no third-party packages.
 ## Generating
 
 ```sh
+python3 blog/figures/showcase.py                    # the two figures for the post
 python3 blog/figures/schematic.py                   # 7 conceptual diagrams, no inputs
 python3 blog/figures/from_solver.py                 # 5 figures from solver output
 python3 blog/figures/schematic.py --format pdf      # PDFs instead
@@ -64,6 +65,15 @@ one-panel figure and running both gives the comparison.
 A figure whose input is missing is skipped with a note.
 
 ## The figures
+
+**For the post** (`showcase.py`) — the two that carry it.
+
+| Name | Shows |
+|---|---|
+| `flow-net` | equipotentials and streamlines past a circle and a square; the two families cross at right angles, drawn from the potential the solver computes rather than from its gradient |
+| `walks` | every Walk on Stars path of the cylinder scene, with one co-edge domain picked out: its walks start on the shared interface and are absorbed on the six around it, and never leave the two tiles |
+
+`walks` needs `out/tiled.json`, `flow-net` needs the two `out/wind-*.json`.
 
 **Schematic** (`schematic.py`) — geometry and labels, regenerating in
 milliseconds. Edit the coordinates in the script, never the SVG.
