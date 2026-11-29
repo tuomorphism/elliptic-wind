@@ -4,7 +4,12 @@
 //! are not integrated against the solver directly. Instead the solver fills a
 //! [`VelocityGrid`] of cell-centred estimates, and streamlines are traced
 //! through its bilinear interpolant.
-//!
+//!//!
+//! # Relation to the paper
+//! Entirely ours. Jambon et al. compute potential values and trace their
+//! streamlines with a midpoint integrator on the resulting field; velocities
+//! come from the gradient estimator in `wods-mc`, which is itself an extension
+//! (see `docs/paper-map.md`).
 //! # Conventions
 //! * Cell `(i, j)` has centre `min + ((i + ½), (j + ½))·cell`, row-major from
 //!   the bottom row. Cells may be empty (`None`): inside buildings, or too

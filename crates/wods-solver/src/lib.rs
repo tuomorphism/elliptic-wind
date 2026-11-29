@@ -11,15 +11,49 @@
 //! # Error estimate
 //! Walks for each row are split into `R` replicates with disjoint streams. The
 //! reported node values solve the pooled system; their standard error is the
-//! spread of the `R` single-replicate solutions divided by `√R`. This captures
-//! the nonlinear effect of noise in `P` on the solve, which a per-row variance
-//! would miss. Query points add the walk variance of the final tile walk.
+//! spread of the `R` single-replicate solutions divided by `√R`. Because
+//! `u = (I − P)⁻¹ b` is a nonlinear function of the estimated `P` and `b`,
+//! this is a *first-order* (linearised) estimate of the variance of the solved
+//! values: it propagates the noise in both `P` and `b` through the solve,
+//! which a per-row variance would miss. Query points add the walk variance of
+//! the final tile walk.
+//!
+//! What it does **not** cover:
+//! * the `O(1/n)` bias of inverting a noisy matrix (`E[Ĝ⁻¹] ≠ G⁻¹`), i.e. the
+//!   second-order term the linearisation drops. Plain replicate spread — the
+//!   classical *sectioning* estimator — therefore under-covers slightly; the
+//!   sectioned jackknife is the standard fix and is not implemented here;
+//! * the interpolation bias from representing interface values by a finite set
+//!   of nodes, which is deterministic and does not shrink with more walks;
+//! * the ε-shell bias of the underlying walks.
+//!
+//! So the bars describe Monte Carlo noise in the solve, not total error
+//! against the true solution. See `docs/walkthrough/part4-error-bars.pdf`.
 //!
 //! # Determinism and caching
 //! Every walk stream is keyed by its domain's signature (a stable hash of the
 //! local geometry, boundary data version and settings) and its start position,
 //! never by global node ids or query order. Rows are cached per domain in an
 //! [`OperatorCache`]; see [`cache`] for what invalidates an entry.
+//!
+//! # Relation to the paper
+//! Jambon et al., *Walk on Decomposed Subdomains*, ACM TOG 45(4) Art. 132
+//! (2026). `docs/paper-map.md` holds the full section-by-section mapping and
+//! the term glossary; in brief, this crate follows the paper's §3
+//! decomposition and its §5 absorbing-chain formulation, and departs from it
+//! in four places:
+//! * **cubic interface interpolation** instead of piecewise-constant panels.
+//!   Local error `O(s⁴)` rather than `O(s²)`, at the cost of the paper's
+//!   Markov-chain reading: Lagrange weights go negative, so rows of `P` are no
+//!   longer probability distributions and `I − P` has no invertibility proof
+//!   (gap G2). Walkthrough part 3;
+//! * **spans with wall-offset end nodes** instead of masking panels that fall
+//!   inside an obstacle, which the paper's App. E notes can drop panels near
+//!   fine features;
+//! * **per-query tile walks** instead of a tabulated `B²×4B` interior operator
+//!   per tile. Cheaper with no interior grid, dearer for dense output;
+//! * **an affine offset** in `b`, carrying the source and wall-flux terms the
+//!   paper sets to zero, plus **replicate error bars**. Both are extensions.
 
 pub mod cache;
 mod layout;

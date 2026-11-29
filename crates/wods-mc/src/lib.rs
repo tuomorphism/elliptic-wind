@@ -41,6 +41,21 @@
 //! `(run_seed, tile_id, query_id, sample_index)`; chunk partials are combined
 //! in a fixed order, so results are bitwise reproducible across thread counts.
 
+//! # Relation to the paper
+//! The value estimator is Walk on Stars (Sawhney et al. 2023) as reviewed in
+//! §4.1 of Jambon et al., *Walk on Decomposed Subdomains* (ACM TOG 45(4) Art.
+//! 132, 2026), which uses it to sample the Poisson kernel. Three things here
+//! go beyond that paper, which treats only `f = 0`, `h = 0`:
+//! * the **source term** `f` and the **wall-flux term** `h`, sampled from the
+//!   disc's Green's function and the visible wall respectively (walkthrough
+//!   part 2);
+//! * the **gradient estimator** and its **mirror balls** — the paper computes
+//!   values only (walkthrough part 5);
+//! * the **visibility requirement** on flux samples. Standard in Walk on
+//!   Stars, but see finding F1 in `docs/status.md`: it is not yet enforced
+//!   here, and the urban fields carry an unmeasured bias until it is.
+//!
+//! See `docs/paper-map.md` for the section-by-section mapping.
 mod estimate;
 mod gradient;
 mod rng;

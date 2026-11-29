@@ -2,3 +2,5 @@
 /out
 /docs/walkthrough/build
 /wods.pdf
+/blog/figures/*.svg
+__pycache__/
