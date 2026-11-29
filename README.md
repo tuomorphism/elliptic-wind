@@ -39,7 +39,7 @@ what is not.
 | `docs/walkthrough/` | Six PDFs deriving the estimators; see its README for which parts describe branch-only work |
 | `docs/research/` | Prior-art review and its source notes |
 | `docs/status.md` | Where the work stands and what is next |
-| `blog/` | Figure generators for a written explainer |
+| `blog/` | The explainer's figure, and the prose draft |
 | `SPEC.md` | The original build contract (wider in scope than this branch) |
 
 ## Quick start

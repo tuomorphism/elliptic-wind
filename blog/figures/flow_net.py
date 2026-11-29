@@ -1,30 +1,26 @@
 #!/usr/bin/env python3
-"""The two figures for the blog post. Nothing diagnostic, just the pictures.
+"""The figure for the blog post: a flow net past a circle and a square.
 
-They carry no titles, labels or captions on purpose: the words belong in the
-post, around the image, not burned into it.
+Equipotentials of the solved potential, with streamlines traced through it.
+The two families cross at right angles, which is what a flow net is for.
+Drawn from the potential rather than from its gradient: the gradient carries
+the Monte Carlo noise, the potential does not.
 
-    python3 blog/figures/showcase.py                  # SVG
-    python3 blog/figures/showcase.py --format pdf     # or PDF, or both
+No titles, labels or captions on purpose — the words belong in the post,
+around the image, not burned into it.
 
-**flow-net** — equipotentials and streamlines of the solved flow past a circle
-and a square. A classic flow net: the two families cross at right angles, and
-the picture is drawn from the potential itself rather than its gradient, so it
-shows what the solver actually computes.
+Run the two scenes first, from the repo root (about 30 s each):
 
-**walks** — every Walk on Stars path the solver ran while tabulating the
-cylinder scene, about a thousand of them, over the tiling they live in. Each
-one starts at a collocation point on an interface and dies on a neighbouring
-one, which is the whole method in one picture: the walks are short and local,
-and the long-range coupling is left to the linear solve.
-
-Inputs (from the repo root):
-
-    target/release/wods viz-tiled                                    # walks
+    cargo build --release -p wods-cli
     target/release/wods wind --obstacle circle --tiles 16 --panels 8 \\
-        --samples 8192 --out out/wind-circle.json                    # flow-net
+        --samples 8192 --out out/wind-circle.json
     target/release/wods wind --obstacle square --tiles 16 --panels 8 \\
         --samples 8192 --out out/wind-square.json
+
+then
+
+    python3 blog/figures/flow_net.py                 # SVG
+    python3 blog/figures/flow_net.py --format pdf    # or PDF, or both
 """
 from __future__ import annotations
 
@@ -114,9 +110,7 @@ def trace(cells, n, h, mn, start, step, max_len):
     return pts
 
 
-# --------------------------------------------------------------------------
 def flow_net(theme):
-    """Equipotentials and streamlines: the classic flow net."""
     scenes = [w for w in (load('wind-circle.json'), load('wind-square.json')) if w]
     if not scenes:
         return None
@@ -135,8 +129,7 @@ def flow_net(theme):
         def px(p, x0=x0, mn=mn, sc=sc):
             return x0 + (p[0] - mn[0]) * sc, pad + side - (p[1] - mn[1]) * sc
 
-        # Equipotentials. phi runs about -2 to 2 across the box; 33 levels put
-        # one roughly every eighth of a tile.
+        # Equipotentials: 33 levels across the box, one every eighth of a tile.
         phi = [c[0] if c else None for c in cells]
         vals = [v for v in phi if v is not None]
         lo, hi = min(vals), max(vals)
@@ -161,96 +154,18 @@ def flow_net(theme):
     return f
 
 
-# --------------------------------------------------------------------------
-def walks(theme):
-    """Every walk the solver ran, with one co-edge domain picked out of it."""
-    t = load('tiled.json')
-    if not t:
-        return None
-    s = next((x for x in t if x['id'] == 'cylinder'), t[0])
-    (x0, y0), (x1, y1) = s['min'], s['max']
-    pad, side = 10, 620
-    W, H = pad * 2 + side, pad * 2 + side
-    sc = side / max(x1 - x0, y1 - y0)
-    f = Fig(W, H, 'Every Walk on Stars path the solver ran on the cylinder scene, with the '
-                  'walks of one co-edge domain picked out: each starts on that domain\'s '
-                  'interface and is absorbed on one of the six around it.', theme)
-
-    def px(p):
-        return pad + (p[0] - x0) * sc, pad + side - (p[1] - y0) * sc
-
-    panels = [p for p in s['panel'] if p['kind'] == 'unknown']
-    # Feature the interface with the most walks whose domain also meets the
-    # obstacle, so the picked-out walks show a wall as well as interfaces.
-    by_edge = {}
-    for p in panels:
-        by_edge.setdefault(p['edge'], []).append(p)
-    def touches_obstacle(ps):
-        i0, i1, j0, j1 = ps[0]['domain']
-        lo = (x0 + i0 * (x1 - x0) / s['tiles'][0], y0 + j0 * (y1 - y0) / s['tiles'][1])
-        hi = (x0 + i1 * (x1 - x0) / s['tiles'][0], y0 + j1 * (y1 - y0) / s['tiles'][1])
-        return any(lo[0] <= q[0] <= hi[0] and lo[1] <= q[1] <= hi[1] for o in s['obstacles'] for q in o)
-    def wide(ps):
-        i0, i1, j0, j1 = ps[0]['domain']
-        return (i1 - i0) > (j1 - j0)
-    feature = max(by_edge.values(), key=lambda ps: (wide(ps), touches_obstacle(ps), len(ps)))
-    i0, i1, j0, j1 = feature[0]['domain']
-    dlo = (x0 + i0 * (x1 - x0) / s['tiles'][0], y0 + j0 * (y1 - y0) / s['tiles'][1])
-    dhi = (x0 + i1 * (x1 - x0) / s['tiles'][0], y0 + j1 * (y1 - y0) / s['tiles'][1])
-
-    # The featured domain, tinted, under everything.
-    a, b = px(dlo), px((dhi[0], dhi[1]))
-    f.rect(min(a[0], b[0]), min(a[1], b[1]), abs(b[0] - a[0]), abs(b[1] - a[1]), 'bg-mc')
-    f.rect(pad, pad, side, side, 's-rule', 1.2)
-    f.grid(pad, pad, side, side, s['tiles'][0], s['tiles'][1], 's-rule', 1.0, opacity=0.8)
-
-    featured = {id(p) for p in feature}
-    for p in panels:
-        if id(p) in featured:
-            continue
-        for wk in p['walks']:
-            if len(wk) > 1:
-                f.poly([px(q) for q in wk], 's-mc', 0.8, opacity=0.17)
-
-    # The featured domain's own walks, at full strength.
-    for p in feature:
-        for wk in p['walks']:
-            if len(wk) > 1:
-                f.poly([px(q) for q in wk], 's-mc', 1.0, opacity=0.7)
-    for p in feature:
-        for wk in p['walks']:
-            if len(wk) > 1:
-                f.circle(*px(wk[-1]), 2.6, 'f-det')
-    # Start points last, with a halo, or they vanish into their own walks.
-    for p in feature:
-        f.circle(*px((p['x'], p['y'])), 5.2, 'f-paper')
-        f.circle(*px((p['x'], p['y'])), 3.4, 'f-mc')
-
-    for o in s['obstacles']:
-        f.poly([px(q) for q in o], 'f-paper', closed=True)
-        f.poly([px(q) for q in o], 'bg-ink', closed=True)
-        f.poly([px(q) for q in o], 's-ink', 1.6, closed=True)
-
-    return f
-
-
-FIGURES = {'flow-net': flow_net, 'walks': walks}
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--out', default=DEFAULT_OUT)
-    ap.add_argument('--theme', default='auto', choices=['auto', 'light', 'dark'])
+    ap.add_argument('--theme', default='auto', choices=['auto', 'light', 'dark'],
+                    help='PDF has no media queries, so auto writes the light palette there')
     ap.add_argument('--format', default='svg', choices=['svg', 'pdf', 'both'])
-    ap.add_argument('--only', action='append', choices=sorted(FIGURES))
     a = ap.parse_args()
-    for name in (a.only or sorted(FIGURES)):
-        fig = FIGURES[name](a.theme)
-        if fig is None:
-            print(f'skipped {name}: missing input in out/', file=sys.stderr)
-            continue
-        for p in fig.save(a.out, name, a.format):
-            print(p)
+    fig = flow_net(a.theme)
+    if fig is None:
+        sys.exit('no wind scenes in out/ — see the header of this file')
+    for p in fig.save(a.out, 'flow-net', a.format):
+        print(p)
 
 
 if __name__ == '__main__':
