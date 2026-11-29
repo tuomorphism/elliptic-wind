@@ -85,8 +85,6 @@ $$
 
 for $i = 1, 2, \dots, n$ and the estimated solution operator matrix $H \in \mathbb{R}^{n \times m}$. As the paper states, this means that we can evaluate the solution for any boundary data with a simple matrix-vector product.
 
-The piecewise constant assumption is a choice rather than a fact, and it does have a cost. Real boundary data is not constant across a panel, and collapsing it onto the panel centre introduces a bias which, unlike the Monte Carlo noise, does not shrink however many walks we run. Refining the panels is the only thing that helps.
-
 Then, if we examine this approximation of the solution operator row-wise, we note that it has
 
 $$
@@ -96,13 +94,17 @@ H_{ij} &\geq 0 \\
 \end{aligned}
 $$
 
-for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the connection can be made that $H_i$ is a probability distribution over the different faces $\Gamma_j$. This only holds because we estimated the row by counting. Every walk ends on exactly one panel, so the counts cannot come out negative and cannot sum to anything other than one.
+for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the connection can be made that $H_i$ is a probability distribution over the different faces $\Gamma_j$. Both properties come for free from counting, since every walk ends on exactly one panel. What they cost us is the piecewise constant assumption that got us here, because collapsing the data onto panel centres is a bias that stays put however many walks we run, and only finer panels remove it.
 
-There is one catch before we can make a chain out of this. Once we cut the domain into tiles, the cuts themselves become boundaries, and a point sitting on a boundary has already exited, so there is nothing left to sample. The paper handles this with a second, overlapping decomposition called the co-edge cover: for every interface we take the union of the two tiles sharing it, so that the interface now lies in the interior of that smaller domain. Walks started on it then have somewhere to go, and where they land gives us a row of transition probabilities onto the neighbouring interfaces.
+One catch remains before this is a chain. The cuts we made are themselves boundaries, and a walk starting on a boundary has already finished, so there is nothing to sample. The fix is a second, overlapping decomposition called the co-edge cover: we take the two tiles sharing an interface together, and that interface then sits in the interior of the pair.
+
+![Walks from a point on a shared interface, with their exits tallied into the panels around it](figures/panels.svg)
+
+Walks started on the interface now have somewhere to go, and tallying where they land, panel by panel, is exactly the row above.
 
 ![One row of the transition matrix beside the response of the whole domain to a single boundary panel](figures/markov.svg)
 
-The left panel is one such row, measured from sixteen thousand walks started at the highlighted point. All 48 targets sit inside the two tiles sharing that interface, the probabilities sum to 1.00, and the largest single one is only 0.075, so the mass spreads out rather than concentrating anywhere. Everything stochastic in the method happens at this level, inside one pair of tiles at a time.
+The left panel below is the same thing on the real geometry, one row measured from sixteen thousand walks started at the highlighted point. All 48 targets sit inside the two tiles sharing that interface, the probabilities sum to 1.00, and the largest single one is only 0.075, so the mass spreads out rather than concentrating anywhere. Everything stochastic in the method happens at this level, inside one pair of tiles at a time.
 
 Skipping over some of the details, stacking those rows gives us an absorbing Markov chain. Its transient states are the unknown interface values, and its absorbing states are the panels on the physical boundary, where $f$ is already known. Splitting the transition matrix into the transient-to-transient block $Q$ and the transient-to-absorbing block $R$, the value at every interface satisfies
 
