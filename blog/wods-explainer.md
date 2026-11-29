@@ -90,7 +90,7 @@ for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the 
 
 So far this is one domain with one matrix, and the walks still have to cross the whole thing, which is exactly where plain Monte Carlo gets expensive. The decomposition is what fixes that. We cut $\Omega$ into tiles, and each tile inherits whatever physical boundary happens to pass through it, while the cuts themselves become artificial Dirichlet boundaries. They are artificial in the sense that nobody prescribed values there, they are unknowns we have to solve for, but as far as the local walks are concerned they behave like Dirichlet boundaries. The Neumann conditions on the obstacles stay exactly as they were.
 
-One catch remains before this is a chain. The cuts are boundaries, and a walk starting on a boundary has already finished, so there is nothing to sample. The fix is a second, overlapping decomposition called the co-edge cover: we take the two tiles sharing an interface together, and that interface then sits in the interior of the pair.
+However, the interfaces are boundaries of the tiles, and a walk starting on a boundary has already exited, so there is nothing to sample yet. The co-edge cover handles this by taking the two tiles sharing an interface together, which puts the interface in the interior of the pair.
 
 ![Walks from a point on a shared interface, with their exits tallied into the panels around it](figures/panels.svg)
 
