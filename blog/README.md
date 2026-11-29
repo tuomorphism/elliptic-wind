@@ -1,12 +1,15 @@
-# Blog figure
+# Blog figures
 
-One figure for the explainer: a **flow net** past a circle and a square —
-equipotentials of the solved potential, with streamlines traced through it,
-crossing at right angles.
+Two figures for the explainer, both past a circle and a square, both without
+titles or captions — the words belong in the post, around the image.
 
-It is drawn from the potential rather than from its gradient, because the
-gradient carries the Monte Carlo noise and the potential does not. It carries
-no titles or captions: the words belong in the post, around the image.
+* **flow net** (`flow_net.py`) — equipotentials of the solved potential with
+  streamlines traced through it, crossing at right angles. Drawn from the
+  potential, which is what the solver estimates, so it comes out smooth.
+* **gradient field** (`gradient_field.py`) — speed by central differences on
+  the same grid, banded about the free stream. Differencing amplifies the
+  Monte Carlo noise, so this one is speckled; that is the honest picture of
+  what a gradient taken this way costs.
 
 ```sh
 # the two scenes, about 30 s each
@@ -17,6 +20,7 @@ target/release/wods wind --obstacle square --tiles 16 --panels 8 --samples 8192 
     --out out/wind-square.json
 
 python3 blog/figures/flow_net.py --format both
+python3 blog/figures/gradient_field.py --format both
 ```
 
 Output lands in `blog/figures/` (git-ignored). `--format svg|pdf|both`, `--out

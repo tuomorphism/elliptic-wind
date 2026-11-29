@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""The second figure: the raw gradient field past a circle and a square.
+
+Speed from central differences on the tabulated collocation grid, banded about
+the free stream so blue is sheltered and ochre accelerated. Where the flow net
+shows the potential — smooth, because that is what the solver estimates — this
+shows its gradient, speckle and all. The speckle is real: differencing a Monte
+Carlo field amplifies its noise, and nothing here hides that.
+
+No titles, labels or captions — the words belong in the post.
+
+Needs the same two scenes as the flow net (about 30 s each):
+
+    target/release/wods wind --obstacle circle --tiles 16 --panels 8 \\
+        --samples 8192 --out out/wind-circle.json
+    target/release/wods wind --obstacle square --tiles 16 --panels 8 \\
+        --samples 8192 --out out/wind-square.json
+
+then
+
+    python3 blog/figures/gradient_field.py --format both
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from svgkit import Fig  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT_JSON = os.path.join(ROOT, 'out')
+DEFAULT_OUT = os.path.join(ROOT, 'blog', 'figures')
+
+# Diverging about the free stream |U| = 1: below it the street is sheltered,
+# above it the flow is channelled. Same two hues as everything else.
+SPEED_LIGHT = {'v0': '#1f54c8', 'v1': '#6f88c9', 'v2': '#aab3c2', 'v3': '#d8cdb8',
+               'v4': '#c08a3e', 'v5': '#9c5f12'}
+SPEED_DARK = {'v0': '#84a9ff', 'v1': '#6a84c0', 'v2': '#4a5466', 'v3': '#6b5632',
+              'v4': '#b07f3d', 'v5': '#e0a95f'}
+EDGES = [0.6, 0.9, 1.0, 1.15, 1.4]
+
+
+def load(name):
+    p = os.path.join(OUT_JSON, name)
+    if not os.path.exists(p):
+        return None
+    with open(p) as f:
+        return json.load(f)
+
+
+def band(v):
+    for i, e in enumerate(EDGES):
+        if v < e:
+            return i
+    return len(EDGES)
+
+
+def gradient_field(theme):
+    scenes = [w for w in (load('wind-circle.json'), load('wind-square.json')) if w]
+    if not scenes:
+        return None
+    pad, side, gap = 10, 430, 22
+    W = pad * 2 + side * len(scenes) + gap * (len(scenes) - 1)
+    H = pad * 2 + side
+    f = Fig(W, H, 'Speed of the solved flow past a circle and a square, from central '
+                  'differences on the collocation grid, banded about the free stream.', theme)
+    f.add_palette(SPEED_LIGHT, SPEED_DARK)
+
+    for k, w in enumerate(scenes):
+        n, mn, mx = w['n'], w['min'], w['max']
+        cells = w['field']
+        x0 = pad + k * (side + gap)
+        sc = side / (mx[0] - mn[0])
+        cell = side / n
+
+        def px(p, x0=x0, mn=mn, sc=sc):
+            return x0 + (p[0] - mn[0]) * sc, pad + side - (p[1] - mn[1]) * sc
+
+        # One rect per run of same-band cells in a row, or the file triples.
+        for j in range(n):
+            i = 0
+            while i < n:
+                c = cells[j * n + i]
+                if not c:
+                    i += 1
+                    continue
+                b = band(math.hypot(c[1], c[2]))
+                run = i + 1
+                while run < n:
+                    nxt = cells[j * n + run]
+                    if not nxt or band(math.hypot(nxt[1], nxt[2])) != b:
+                        break
+                    run += 1
+                f.rect(x0 + i * cell, pad + side - (j + 1) * cell,
+                       (run - i) * cell + 0.4, cell + 0.4, f'v{b}')
+                i = run
+
+        for o in w['obstacles']:
+            f.poly([px(p) for p in o], 'f-paper', closed=True)
+            f.poly([px(p) for p in o], 'bg-ink', closed=True)
+            f.poly([px(p) for p in o], 's-ink', 1.6, closed=True)
+        f.rect(x0, pad, side, side, 's-rule', 1.2)
+    return f
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--out', default=DEFAULT_OUT)
+    ap.add_argument('--theme', default='auto', choices=['auto', 'light', 'dark'],
+                    help='PDF has no media queries, so auto writes the light palette there')
+    ap.add_argument('--format', default='svg', choices=['svg', 'pdf', 'both'])
+    a = ap.parse_args()
+    fig = gradient_field(a.theme)
+    if fig is None:
+        sys.exit('no wind scenes in out/ — see the header of this file')
+    for p in fig.save(a.out, 'gradient-field', a.format):
+        print(p)
+
+
+if __name__ == '__main__':
+    main()
