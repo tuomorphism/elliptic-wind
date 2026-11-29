@@ -17,8 +17,8 @@ that went beyond the paper was moved to the **`extensions`** branch on
   - `wods-mc`: Walk on Stars, and the panel-binning tabulation of a local operator.
   - `wods-solver`: tiles, panels, co-edge operators, the sparse interface solve, the cache.
   - `wods-cli`: the `wods` binary (`viz`, `viz-tiled`, `footprints`).
-- **Blog figures:** `blog/figures/` draws the two the explainer uses, a flow
-  net and the gradient field, both past a circle and a square
+- **Blog figures:** `blog/figures/` draws the three the explainer uses — a
+  flow net, the gradient field, and what the global operator does
   (`blog/README.md`).
 - **Paper map:** `docs/paper-map.md` — section-by-section correspondence, the
   four remaining deviations, what is verified, and the open gaps. Read this first.

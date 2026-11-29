@@ -5,6 +5,7 @@
 //! standard errors, convergence sweeps and traced walks. `wods viz-tiled`
 //! runs the full decomposed solve and exports its panels and tabulated field.
 
+mod operator;
 mod tiled;
 mod wind;
 
@@ -74,6 +75,20 @@ enum Cmd {
         seed: u64,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Export what the global operator does: one row of P, and the response
+    /// to unit Dirichlet data on a single boundary panel.
+    Operator {
+        #[arg(long, default_value_t = 8)]
+        tiles: usize,
+        #[arg(long, default_value_t = 8)]
+        panels: usize,
+        #[arg(long, default_value_t = 2048)]
+        samples: u64,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long, default_value = "out/operator.json")]
+        out: PathBuf,
     },
     /// Export a tiled WoDS solve: panels, local walks and the tabulated field.
     VizTiled {
@@ -348,6 +363,9 @@ fn main() -> Result<()> {
         }
         Cmd::Wind { obstacle, size, half_box, tiles, panels, samples, seed, out } => {
             wind::run(obstacle, size, half_box, tiles, panels, samples, seed, out.as_deref())?;
+        }
+        Cmd::Operator { tiles, panels, samples, seed, out } => {
+            operator::run(tiles, panels, samples, seed, &out)?;
         }
         Cmd::VizTiled { out, samples, seed } => {
             let scenes = tiled::export(samples, seed)?;
