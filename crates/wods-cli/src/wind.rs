@@ -176,18 +176,20 @@ fn wall_slip(grid: &Grid, obstacles: &[Polygon], band: f64) -> (f64, f64, usize)
 pub fn run(
     obstacle: Obstacle,
     size: f64,
-    half_box: f64,
+    box_size: f64,
     tiles: usize,
     panels: usize,
     samples: u64,
     seed: u64,
     out: Option<&Path>,
 ) -> Result<()> {
-    anyhow::ensure!(size > 0.0 && half_box > size, "the obstacle must fit strictly inside the box");
-    let (min, max) = (Vec2::splat(-half_box), Vec2::splat(half_box));
+    anyhow::ensure!(size > 0.0 && box_size > 2.0 * size, "the obstacle must fit strictly inside the box");
+    // The box is the first quadrant, [0, L] x [0, L], with the obstacle at its centre.
+    let (min, max) = (Vec2::ZERO, Vec2::splat(box_size));
+    let centre = Vec2::splat(0.5 * box_size);
     let obstacles = match obstacle {
-        Obstacle::Circle => vec![Polygon::regular(Vec2::ZERO, size, 128)?],
-        Obstacle::Square => vec![Polygon::rectangle(Vec2::splat(-size), Vec2::splat(size))?],
+        Obstacle::Circle => vec![Polygon::regular(centre, size, 128)?],
+        Obstacle::Square => vec![Polygon::rectangle(centre - Vec2::splat(size), centre + Vec2::splat(size))?],
     };
     // Uniform stream from left to right: U = (1, 0), so φ = U·x = x.
     let stream = |p: Vec2| p.x;
@@ -195,7 +197,7 @@ pub fn run(
     let (grid, solve_s, field_s, unknowns) = solve(&obstacles, &stream, min, max, tiles, panels, samples, seed, 0)?;
     let n = grid.n;
     eprintln!(
-        "{:?} obstacle, half-size {size}, box ±{half_box}: T={tiles} B={panels} N={n}, \
+        "{:?} obstacle, half-size {size}, box [0, {box_size}]^2: T={tiles} B={panels} N={n}, \
          {unknowns} unknown panels, {samples} walks/panel",
         obstacle
     );
@@ -228,11 +230,17 @@ pub fn run(
     // For the circle the exterior solution is known, so the finite box can be priced.
     let mut exact_grid = None;
     if obstacle == Obstacle::Circle {
+        // Exterior potential of a cylinder centred at `centre`, normalised so
+        // that it tends to the free stream phi = x far from the body.
         let a2 = size * size;
-        let exact = move |p: Vec2| p.x * (1.0 + a2 / p.length_squared());
+        let exact = move |p: Vec2| {
+            let q = p - centre;
+            q.x * (1.0 + a2 / q.length_squared()) + centre.x
+        };
         let exact_v = move |p: Vec2| {
-            let r4 = p.length_squared().powi(2);
-            Vec2::new(1.0 + a2 * (p.y * p.y - p.x * p.x) / r4, -2.0 * a2 * p.x * p.y / r4)
+            let q = p - centre;
+            let r4 = q.length_squared().powi(2);
+            Vec2::new(1.0 + a2 * (q.y * q.y - q.x * q.x) / r4, -2.0 * a2 * q.x * q.y / r4)
         };
         let (r_stream, m_stream) = rmse(&grid, exact);
         let (eg, _, _, _) = solve(&obstacles, &exact, min, max, tiles, panels, samples, seed, 1)?;

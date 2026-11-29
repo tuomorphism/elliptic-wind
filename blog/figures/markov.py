@@ -25,11 +25,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from svgkit import Fig  # noqa: E402
+from svgkit import Fig, axes_box  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT_JSON = os.path.join(ROOT, 'out')
@@ -63,8 +64,10 @@ def markov(theme):
     if not d:
         return None
     (x0d, y0d), (x1d, y1d) = d['min'], d['max']
-    pad, side, gap, key = 10, 430, 22, 42
-    W, H = pad * 2 + side * 2 + gap, pad * 2 + side + key
+    pad, side, gap, key = 10, 430, 34, 42
+    left, below = 30, 26
+    W = pad * 2 + left + side * 2 + gap + 14
+    H = pad * 2 + side + below + key
     f = Fig(W, H, 'One row of the interface transition matrix, beside the response of the '
                   'whole domain to unit boundary data on a single panel.', theme)
     f.add_palette(RESP_LIGHT, RESP_DARK)
@@ -81,7 +84,7 @@ def markov(theme):
             f.poly([px(p, x0) for p in o], 's-ink', 1.4, closed=True)
 
     # ---- left: one row of P ----------------------------------------------
-    a = pad
+    a = pad + left
     i0, i1, j0, j1 = d['row']['domain']
     lo = px((x0d + i0 * (x1d - x0d) / tx, y0d + j0 * (y1d - y0d) / ty), a)
     hi = px((x0d + i1 * (x1d - x0d) / tx, y0d + j1 * (y1d - y0d) / ty), a)
@@ -102,9 +105,11 @@ def markov(theme):
     f.circle(*px(src, a), 6.0, 'f-paper')
     f.circle(*px(src, a), 4.0, 'f-det')
     f.rect(a, pad, side, side, 's-rule', 1.2)
+    ticks = list(range(math.ceil(x0d), int(x1d) + 1))
+    axes_box(f, a, pad, side, x0d, x1d, ticks)
 
     # ---- right: one column of N.R ----------------------------------------
-    b = pad + side + gap
+    b = pad + left + side + gap
     n = d['n']
     vals = d['column']['values']
     cell = side / n
@@ -129,14 +134,15 @@ def markov(theme):
     sx, sy = px(d['column']['source'], b)
     f.line(sx - 1, sy - 7, sx - 1, sy + 7, 's-det', 3.4)
     f.rect(b, pad, side, side, 's-rule', 1.2)
+    axes_box(f, b, pad, side, x0d, x1d, ticks, y_axis=False)
 
     # ---- keys -------------------------------------------------------------
-    y = pad + side + 20
+    y = pad + side + below + 20
     f.circle(a + 4, y - 4, 4.0, 'f-det')
     f.text(a + 14, y, f'row of P at one panel: {len(targets)} targets, sum '
                       f'{sum(t[2] for t in targets):.2f}, max {pmax:.3f}', 't-sm')
 
-    seg, top = 48, pad + side + 10
+    seg, top = 48, pad + side + below + 10
     for i in range(len(EDGES) + 1):
         f.rect(b + i * seg, top, seg, 11, f'r{i}')
     f.rect(b, top, seg * (len(EDGES) + 1), 11, 's-rule', 0.8)

@@ -87,7 +87,6 @@ def figure(theme):
                       'tallied into the panels of the surrounding outline.', theme)
     cells = panels()
 
-    f.rect(X0, Y0, X1 - X0, Y1 - Y0, 'bg-mc', opacity=0.55)
 
     # Tally a few hundred walks, draw a handful.
     rng = random.Random(7)

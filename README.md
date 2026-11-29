@@ -76,7 +76,7 @@ For the circle the exact exterior potential is known, so the run prices the
 finite box separately from the discretisation: imposing `φ = U·x` on the box
 clamps a disturbance that really decays like `1/r`. That truncation does not
 shrink with the budget, so it dominates as the budget grows — it costs 2.4× the
-discretisation error at the defaults and 15× at `T = 16` with 8192 walks per
+discretisation error at the defaults and 11× at `T = 16` with 8192 walks per
 panel. Enlarge the box and `N` together if you want the exterior answer.
 
 Velocity comes from central differences on the collocation grid, the same way

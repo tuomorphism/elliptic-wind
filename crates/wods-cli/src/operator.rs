@@ -42,8 +42,10 @@ fn pick(layout: &wods_solver::Layout, target: Vec2, source: Vec2) -> (u32, Vec2)
 }
 
 pub fn run(tiles: usize, panels: usize, samples: u64, seed: u64, out: &Path) -> Result<()> {
-    let (min, max) = (Vec2::splat(-2.0), Vec2::splat(2.0));
-    let obstacles = vec![Polygon::regular(Vec2::ZERO, 0.5, 128)?];
+    // The same first-quadrant box as `wods wind`, obstacle at its centre.
+    let (min, max) = (Vec2::ZERO, Vec2::splat(4.0));
+    let centre = Vec2::splat(2.0);
+    let obstacles = vec![Polygon::regular(centre, 0.5, 128)?];
     let cfg = SolverConfig {
         layout: LayoutConfig { nx: tiles, ny: tiles, panels },
         walk: WalkConfig::for_scale((max - min).length()),
@@ -58,7 +60,7 @@ pub fn run(tiles: usize, panels: usize, samples: u64, seed: u64, out: &Path) -> 
     // obstacle — at an edge end the row collapses onto its two neighbours and
     // says nothing. Column source: the middle of the inflow edge, so the
     // response is not clipped by a corner.
-    let (row_panel, source) = pick(&layout, Vec2::new(-1.25, 0.0), Vec2::new(-2.0, 0.0));
+    let (row_panel, source) = pick(&layout, centre - Vec2::new(0.75, 0.0), Vec2::new(0.0, centre.y));
     let row_at = layout.unknown_position(row_panel);
 
     // --- one row of P -----------------------------------------------------

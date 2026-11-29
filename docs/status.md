@@ -42,7 +42,8 @@ target/release/wods viz-tiled
 
 And the wind test, `wods wind` — a uniform stream past a circle or a square,
 the paper's Fig. 4 setup on one obstacle. The figure settings are `T = 16`,
-`B = 8` (so `N = 128`), 8192 walks per panel, box ±2, obstacle half-size 0.5;
+`B = 8` (so `N = 128`), 8192 walks per panel, box `[0, 4]^2`, obstacle half-size
+0.5 at its centre;
 about 30 s per scene:
 
 ```sh
@@ -53,26 +54,27 @@ target/release/wods wind --obstacle square --tiles 16 --panels 8 --samples 8192 
 ```
 
 ```
-circle   potential vs the exact exterior solution: rmse 6.4e-2 with uniform-stream data,
-                                                   rmse 4.2e-3 with the exact data
+circle   potential vs the exact exterior solution: rmse 6.1e-2 with uniform-stream data,
+                                                   rmse 5.6e-3 with the exact data
          velocity, central differences:            median |dv| 5.3e-2 of the free stream
-         flow through the wall, 3 cells out:       0.125, against 0.115 for the exact field
+         flow through the wall, 3 cells out:       0.111, against 0.115 for the exact field
          speed (clean stencil):                    median 0.97, peak 1.76
-square   speed (clean stencil):                    median 0.97, peak 2.54, at the corners
+square   speed (clean stencil):                    median 0.97, peak 2.53, at the corners
 ```
 
 Four things these runs surfaced, all measured rather than reasoned.
 
 - **The truncated box dominates, and more samples widen the gap.** Raising the
   budget shrinks the discretisation error but not the truncation: the box costs
-  2.4x the discretisation error at 512 walks per panel and 15x at 8192.
+  2.4x the discretisation error at 512 walks per panel and 11x at 8192.
   Accuracy against the true exterior problem is bounded by the box, not the
   budget.
 - **Box size and resolution trade off.** At fixed `N = 64`, enlarging the box
-  halves the truncation error once (rmse 6.1e-2 at ±2 -> 3.0e-2 at ±4, matching
-  the `1/r` decay) and then loses again (4.4e-2 at ±8), because the cells grow
-  and the discretisation error with them (1.1e-2 -> 2.7e-2 with exact data).
-  Grow the box and `N` together.
+  halves the truncation error once (rmse 6.1e-2 at `L = 4` -> 3.0e-2 at
+  `L = 8`, matching the `1/r` decay) and then loses again (4.4e-2 at `L = 16`),
+  because the cells grow and the discretisation error with them (1.1e-2 ->
+  2.7e-2 with exact data). Grow the box and `N` together. Those runs predate
+  the move to a first-quadrant box, which is a change of origin only.
 - **Reach a resolution with tiles, not panels.** At `N = 128` and 512 walks per
   panel, `T = 16, B = 8` gives median velocity error 1.0e-1 against 1.6e-1 for
   `T = 8, B = 16`, with the same potential accuracy (1.8e-2 either way); at

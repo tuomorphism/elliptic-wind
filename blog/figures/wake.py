@@ -30,7 +30,8 @@ from svgkit import Fig, axes_box  # noqa: E402
 DEFAULT_OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'figures')
 
 A = 0.5                      # cylinder radius
-HALF = 2.0                   # half-width of the drawn region
+L = 4.0                      # the drawn region is [0, L] x [0, L]
+C = 2.0                      # cylinder centre, at the middle of it
 N = 260                      # sampling grid for the contours
 
 # Marching-squares cases, corner bits bl=1, br=2, tr=4, tl=8; edges 0 bottom,
@@ -43,6 +44,7 @@ CASES = {
 
 
 def psi_potential(x, y):
+    x, y = x - C, y - C
     r2 = x * x + y * y
     return y * (1.0 - A * A / r2)
 
@@ -50,6 +52,7 @@ def psi_potential(x, y):
 def psi_wake(x, y):
     """Potential flow plus a wake term: a sketch, not a solution."""
     s = psi_potential(x, y)
+    x, y = x - C, y - C
     # Only act downstream, and ramp in smoothly: gating on x > 0 leaves a
     # visible seam down the middle of the picture.
     ramp = 0.5 * (1.0 + math.tanh(x / 0.12))
@@ -61,14 +64,15 @@ def psi_wake(x, y):
 
 
 def grid(fn):
-    h = 2 * HALF / N
+    h = L / N
     vals = []
     for j in range(N + 1):
-        y = -HALF + j * h
+        y = j * h
         row = []
         for i in range(N + 1):
-            x = -HALF + i * h
-            row.append(None if x * x + y * y < A * A else fn(x, y))
+            x = i * h
+            inside = (x - C) ** 2 + (y - C) ** 2 < A * A
+            row.append(None if inside else fn(x, y))
         vals.append(row)
     return vals, h
 
@@ -80,7 +84,7 @@ def contours(vals, h, levels):
             v = (vals[j][i], vals[j][i + 1], vals[j + 1][i + 1], vals[j + 1][i])
             if any(c is None for c in v):
                 continue
-            x, y = -HALF + i * h, -HALF + j * h
+            x, y = i * h, j * h
             corner = ((x, y), (x + h, y), (x + h, y + h), (x, y + h))
             for lev in levels:
                 case = sum(1 << k for k, c in enumerate(v) if c > lev)
@@ -98,9 +102,9 @@ def reversed_on_axis(fn):
     """Is there reversed flow behind the cylinder? u_x = d(psi)/dy."""
     out = []
     for k in range(40):
-        x = A + 0.02 + k * 0.05
-        ux = (fn(x, 0.02) - fn(x, -0.02)) / 0.04
-        out.append((x, ux))
+        x = C + A + 0.02 + k * 0.05
+        ux = (fn(x, C + 0.02) - fn(x, C - 0.02)) / 0.04
+        out.append((x - C, ux))
     return out
 
 
@@ -111,25 +115,25 @@ def figure(theme):
     H = pad * 2 + side + below + key
     f = Fig(W, H, 'Potential flow past a cylinder, fore-aft symmetric, beside a sketch of the '
                   'separated flow it leaves out.', theme)
-    sc = side / (2 * HALF)
-    levels = [(-2.0 + 4.0 * (m + 0.5) / 34) for m in range(34)]
+    sc = side / L
+    levels = [(-2.0 + 4.0 * (m + 0.5) / 34) for m in range(34)]  # psi is centred on 0
 
     for k, fn in enumerate((psi_potential, psi_wake)):
         x0 = pad + left + k * (side + gap)
 
         def px(p, x0=x0):
-            return x0 + (p[0] + HALF) * sc, pad + side - (p[1] + HALF) * sc
+            return x0 + p[0] * sc, pad + side - p[1] * sc
 
         vals, h = grid(fn)
         for a, b in contours(vals, h, levels):
             f.line(*px(a), *px(b), 's-mc', 1.0, opacity=0.9)
 
-        circle = [(A * math.cos(t * math.tau / 96), A * math.sin(t * math.tau / 96)) for t in range(96)]
+        circle = [(C + A * math.cos(t * math.tau / 96), C + A * math.sin(t * math.tau / 96)) for t in range(96)]
         f.poly([px(p) for p in circle], 'f-paper', closed=True)
         f.poly([px(p) for p in circle], 'bg-ink', closed=True)
         f.poly([px(p) for p in circle], 's-ink', 1.6, closed=True)
         f.rect(x0, pad, side, side, 's-rule', 1.2)
-        axes_box(f, x0, pad, side, -HALF, HALF, [-2, -1, 0, 1, 2], y_axis=(k == 0))
+        axes_box(f, x0, pad, side, 0.0, L, [0, 1, 2, 3, 4], y_axis=(k == 0))
 
     y = pad + side + below + 19
     f.text(pad + left, y, 'potential flow, exact', 't-sm')

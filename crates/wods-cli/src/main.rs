@@ -59,9 +59,9 @@ enum Cmd {
         /// Obstacle half-size: the circle's radius, or half the square's side.
         #[arg(long, default_value_t = 0.5)]
         size: f64,
-        /// Half-width of the square domain.
-        #[arg(long, default_value_t = 2.0)]
-        half_box: f64,
+        /// Side of the square domain, which runs from the origin to (L, L).
+        #[arg(long, default_value_t = 4.0)]
+        box_size: f64,
         /// Tiles per axis (the paper's T).
         #[arg(long, default_value_t = 8)]
         tiles: usize,
@@ -361,8 +361,8 @@ fn main() -> Result<()> {
                 eprintln!("wrote {}", out.display());
             }
         }
-        Cmd::Wind { obstacle, size, half_box, tiles, panels, samples, seed, out } => {
-            wind::run(obstacle, size, half_box, tiles, panels, samples, seed, out.as_deref())?;
+        Cmd::Wind { obstacle, size, box_size, tiles, panels, samples, seed, out } => {
+            wind::run(obstacle, size, box_size, tiles, panels, samples, seed, out.as_deref())?;
         }
         Cmd::Operator { tiles, panels, samples, seed, out } => {
             operator::run(tiles, panels, samples, seed, &out)?;

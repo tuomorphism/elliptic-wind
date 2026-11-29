@@ -156,7 +156,8 @@ def flow_net(theme):
             f.poly([px(p) for p in o], 'bg-ink', closed=True)
             f.poly([px(p) for p in o], 's-ink', 1.6, closed=True)
         f.rect(x0, pad, side, side, 's-rule', 1.2)
-        axes_box(f, x0, pad, side, mn[0], mx[0], [-2, -1, 0, 1, 2], y_axis=(k == 0))
+        ticks = list(range(math.ceil(mn[0]), int(mx[0]) + 1))
+        axes_box(f, x0, pad, side, mn[0], mx[0], ticks, y_axis=(k == 0))
 
     y = pad + side + below + 20
     f.line(pad + left, y - 4, pad + left + 26, y - 4, 's-mc', 1.6)
