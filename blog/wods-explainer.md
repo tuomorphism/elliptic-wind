@@ -41,6 +41,8 @@ Streamlines and equipotentials together make what is classically called a flow n
 
 # How to find the wind?
 
+Let us now cover the main ideas of the paper with some formalism but mostly concentrating on getting the general picture.
+
 ## From the PDE to a matrix
 
 We could spend pages and pages discussing the theory of elliptic partial differential equations. Therefore, to spare some sense of sanity, here are the main ingredients from the paper, explaining the intuitive idea and the general connections which we will exploit.
@@ -51,7 +53,7 @@ $$
 \phi(x) = \int_{\partial \Omega_D} P^\Omega(x, z)f(z) \ dz
 $$
 
-where $P^\Omega(x, \cdot)$ denotes the Poisson kernel defined on the Dirichlet part of the boundary. This kernel defines a probability distribution there. Probabilistically, $P^\Omega(x, \cdot)$ is the density of the point where a Brownian particle released at $x$ first hits the boundary. The obstacles do not show up in the integral at all, since nothing is absorbed on them, a particle meeting a wall just reflects and carries on.
+where $P^\Omega(x, \cdot)$ denotes the Poisson kernel defined on the Dirichlet part of the boundary. This kernel defines a probability distribution there. Probabilistically, $P^\Omega(x, \cdot)$ is the density of the point where a Brownian particle released at $x$ first hits the boundary, its first-exit distribution. The obstacles do not show up in the integral at all, since nothing is absorbed on them, a particle meeting a wall just reflects and carries on.
 
 This Poisson kernel is not known generally for arbitrary geometries, however as the paper notes, it can be approximated by running a sampler like Walk-On-Spheres or Walk-On-Stars. Writing the same thing as an operator $\mathcal{H}$ which maps the boundary data $f$ to the solution,
 
@@ -67,7 +69,7 @@ $$
 H_{ij} \approx \int_{\Gamma_j}  P^\Omega(x_i, z)\ dz
 $$
 
-where $\Gamma_j$ denotes the collocation panel and $x_i$ is the discretized interior point. In other words, we cut the boundary into panels and ask, for each interior point, how much of the first-exit probability lands on each panel. Practically speaking this is done by running a large number of walks from $x_i$ and counting which panel each one ends on.
+where $\Gamma_j$ denotes the collocation panel and $x_i$ is the discretized interior point. In other words, we cut the boundary into panels and ask, for each interior point, how much of that first-exit probability lands on each panel. Practically speaking this is done by running a large number of walks from $x_i$ and counting which panel each one ends on.
 
 Assuming that $f$ is piecewise constant across each panel, we get
 
@@ -100,7 +102,7 @@ $$
 \partial \Omega_i = \partial \Omega_{i,D} \sqcup \partial \Omega_{i,N}
 $$
 
-where $\partial \Omega_{i,N}$ is whatever physical obstacle falls inside that tile, and $\partial \Omega_{i,D}$ collects the physical Dirichlet boundary together with the cuts the decomposition introduced. Those cuts are the interfaces. Nobody prescribed values on them and they are unknowns we have to solve for, but the local walks treat them as Dirichlet boundaries all the same.
+where $\partial \Omega_{i,N}$ is whatever physical obstacle falls inside that tile, and $\partial \Omega_{i,D}$ collects the physical Dirichlet boundary together with the cuts the decomposition introduced. Those cuts are the interfaces, they don't have prescribed values so they are unknowns we have to solve for.
 
 However, an interface is a boundary of both tiles sharing it, and a walk starting on a boundary has already exited. The co-edge cover is a second decomposition, this time overlapping, which for the interface $e$ shared by $\Omega_{i(e)}$ and $\Omega_{j(e)}$ takes
 
@@ -141,8 +143,6 @@ The left panel is one row on the real geometry, measured from sixteen thousand w
 
 The right panel is one column of $\mathbf{H}_\text{global}$. We have switched on unit data at a single panel on the left edge and left every other boundary panel at zero. The response spreads over the whole domain and bends around the obstacle, falling from $0.51$ next to the source down through four decades, which is why that colour scale is logarithmic. Essentially both panels show the same operator, one at the level of a single step which we measured with walks, and the other with all of the steps already composed, which we never simulated but got out of a sparse linear solve.
 
-The trade here is that the deterministic solve replaces simulating the discrete walks exactly, so it contributes no variance of its own, and in exchange we accept the fixed panel bias from earlier.
-
 The chain only ever gives us values on the interfaces, so one step is still missing. The inside of each tile is filled in afterwards by applying that tile's own tabulated operator $\hat{H}$ to the interface values now sitting on its edges, which is the matrix-vector product from before, one per tile and all independent of each other.
 
 # What it costs in practice
@@ -152,8 +152,6 @@ The flow net at the top is a fairly flattering view, since the potential is the 
 ![Wind speed past a circle and a square, banded about the free stream](figures/gradient-field.svg)
 
 Blue is slower than the free stream and ochre is faster. The large-scale structure is the same thing the flow net showed, stagnation in front of and behind each obstacle and acceleration above and below, but now the Monte Carlo is visible underneath it. Nothing in the image is smoothed, so the speckle is just what is left over from estimating the potential with random walks and then differentiating it.
-
-This is also a decent argument for estimating the gradient directly instead of differencing it, which the paper does not do, but other work in the Walk on Spheres family does.
 
 # References
 
