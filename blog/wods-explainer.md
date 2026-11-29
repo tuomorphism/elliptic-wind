@@ -41,7 +41,7 @@ Streamlines and equipotentials together make what is classically called a flow n
 
 # How to find the wind?
 
-## From the PDE to a Markov Chain
+## From the PDE to a matrix
 
 We could spend pages and pages discussing the theory of elliptic partial differential equations. Therefore, to spare some sense of sanity, here are the main ingredients from the paper, explaining the intuitive idea and the general connections which we will exploit.
 
@@ -88,21 +88,40 @@ for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the 
 
 ## Cutting the domain into tiles
 
-So far this is one domain with one matrix, and the walks still have to cross the whole thing, which is exactly where plain Monte Carlo gets expensive. The decomposition is what fixes that. We cut $\Omega$ into tiles, and each tile inherits whatever physical boundary happens to pass through it, while the cuts themselves become artificial Dirichlet boundaries. They are artificial in the sense that nobody prescribed values there, they are unknowns we have to solve for, but as far as the local walks are concerned they behave like Dirichlet boundaries. The Neumann conditions on the obstacles stay exactly as they were.
+So far this is one domain with one matrix, and the walks still have to cross the whole thing, which is exactly where plain Monte Carlo gets expensive. The decomposition cuts $\Omega$ into non-overlapping tiles,
 
-However, the interfaces are boundaries of the tiles, and a walk starting on a boundary has already exited, so there is nothing to sample yet. The co-edge cover handles this by taking the two tiles sharing an interface together, which puts the interface in the interior of the pair.
+$$
+\mathcal{D} = \{\Omega_i\}_{i \in I}, \qquad \Omega = \bigsqcup_{i \in I} \Omega_i
+$$
+
+and the boundary of each tile splits in two,
+
+$$
+\partial \Omega_i = \partial \Omega_{i,D} \sqcup \partial \Omega_{i,N}
+$$
+
+where $\partial \Omega_{i,N}$ is whatever physical obstacle falls inside that tile, and $\partial \Omega_{i,D}$ collects the physical Dirichlet boundary together with the cuts the decomposition introduced. Those cuts are the interfaces. Nobody prescribed values on them and they are unknowns we have to solve for, but the local walks treat them as Dirichlet boundaries all the same.
+
+However, an interface is a boundary of both tiles sharing it, and a walk starting on a boundary has already exited. The co-edge cover is a second decomposition, this time overlapping, which for the interface $e$ shared by $\Omega_{i(e)}$ and $\Omega_{j(e)}$ takes
+
+$$
+\mathcal{C} = \{\tilde{\Omega}_e\}_{e \in E}, \qquad \tilde{\Omega}_e := \Omega_{i(e)} \cup \Omega_{j(e)}
+$$
+
+so that $e$ ends up in the interior of $\tilde{\Omega}_e$ rather than on its boundary.
 
 ![Walks from a point on a shared interface, with their exits tallied into the panels around it](figures/panels.svg)
 
 Walks started on the interface now have somewhere to go, and tallying where they land, panel by panel, is exactly the row from the previous section. The difference is that the row is now local, since every panel it can reach lies on the outline of those two tiles, so the walks are short and the matrix comes out sparse.
 
+There is plenty more to the discretization than this: picking the two resolutions, dropping panels that fall inside obstacles, stopping the walks in a shell around the boundary instead of exactly on it. However, all of these are implementation details we prefer to leave to the experts of the paper.
+
 Practically speaking, both this implementation and the paper use a square tiling approach to the domain. However, as stressed in the paper, the method does generalize to practically any sensible tessellation procedure.
 
-There is plenty more to the discretization than this: picking the two resolutions, dropping panels that fall inside obstacles, stopping the walks in a shell around the boundary instead of exactly on it. None of that changes the picture above, so we leave it to the paper.
 
 ## The global operator
 
-Stacking those rows gives us an absorbing Markov chain. Its transient states are the unknown interface values, and its absorbing states are the panels on the physical boundary, where $f$ is already known. Splitting the transition matrix into the transient-to-transient block $Q$ and the transient-to-absorbing block $R$, the value at every interface satisfies
+Coming back to the Stacking those rows gives us an absorbing Markov chain. Its transient states are the unknown interface values, and its absorbing states are the panels on the physical boundary, where $f$ is already known. Splitting the transition matrix into the transient-to-transient block $Q$ and the transient-to-absorbing block $R$, the value at every interface satisfies
 
 $$
 \mathbf{u}_T = Q\mathbf{u}_T + R\mathbf{f} \quad \Longleftrightarrow \quad (I - Q)\mathbf{u}_T = R\mathbf{f}

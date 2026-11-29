@@ -25,7 +25,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from svgkit import Fig  # noqa: E402
+from svgkit import Fig, axes_box  # noqa: E402
 
 DEFAULT_OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'figures')
 
@@ -105,15 +105,17 @@ def reversed_on_axis(fn):
 
 
 def figure(theme):
-    pad, side, gap, key = 10, 430, 22, 30
-    W, H = pad * 2 + side * 2 + gap, pad * 2 + side + key
+    pad, side, gap, key = 10, 430, 34, 30
+    left, below = 30, 26
+    W = pad * 2 + left + side * 2 + gap + 14
+    H = pad * 2 + side + below + key
     f = Fig(W, H, 'Potential flow past a cylinder, fore-aft symmetric, beside a sketch of the '
                   'separated flow it leaves out.', theme)
     sc = side / (2 * HALF)
     levels = [(-2.0 + 4.0 * (m + 0.5) / 34) for m in range(34)]
 
     for k, fn in enumerate((psi_potential, psi_wake)):
-        x0 = pad + k * (side + gap)
+        x0 = pad + left + k * (side + gap)
 
         def px(p, x0=x0):
             return x0 + (p[0] + HALF) * sc, pad + side - (p[1] + HALF) * sc
@@ -127,10 +129,11 @@ def figure(theme):
         f.poly([px(p) for p in circle], 'bg-ink', closed=True)
         f.poly([px(p) for p in circle], 's-ink', 1.6, closed=True)
         f.rect(x0, pad, side, side, 's-rule', 1.2)
+        axes_box(f, x0, pad, side, -HALF, HALF, [-2, -1, 0, 1, 2], y_axis=(k == 0))
 
-    y = pad + side + 19
-    f.text(pad, y, 'potential flow, exact', 't-sm')
-    f.text(pad + side + gap, y, 'separated flow, sketch only, not a simulation', 't-sm')
+    y = pad + side + below + 19
+    f.text(pad + left, y, 'potential flow, exact', 't-sm')
+    f.text(pad + left + side + gap, y, 'separated flow, sketch only, not a simulation', 't-sm')
     return f
 
 

@@ -30,7 +30,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from svgkit import Fig  # noqa: E402
+from svgkit import Fig, axes_box  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT_JSON = os.path.join(ROOT, 'out')
@@ -64,9 +64,10 @@ def gradient_field(theme):
     scenes = [w for w in (load('wind-circle.json'), load('wind-square.json')) if w]
     if not scenes:
         return None
-    pad, side, gap, key = 10, 430, 22, 42
-    W = pad * 2 + side * len(scenes) + gap * (len(scenes) - 1)
-    H = pad * 2 + side + key
+    pad, side, gap, key = 10, 430, 34, 42
+    left, below = 30, 26
+    W = pad * 2 + left + side * len(scenes) + gap * (len(scenes) - 1) + 14
+    H = pad * 2 + side + below + key
     f = Fig(W, H, 'Speed of the solved flow past a circle and a square, from central '
                   'differences on the collocation grid, banded about the free stream.', theme)
     f.add_palette(SPEED_LIGHT, SPEED_DARK)
@@ -74,7 +75,7 @@ def gradient_field(theme):
     for k, w in enumerate(scenes):
         n, mn, mx = w['n'], w['min'], w['max']
         cells = w['field']
-        x0 = pad + k * (side + gap)
+        x0 = pad + left + k * (side + gap)
         sc = side / (mx[0] - mn[0])
         cell = side / n
 
@@ -105,17 +106,18 @@ def gradient_field(theme):
             f.poly([px(p) for p in o], 'bg-ink', closed=True)
             f.poly([px(p) for p in o], 's-ink', 1.6, closed=True)
         f.rect(x0, pad, side, side, 's-rule', 1.2)
+        axes_box(f, x0, pad, side, mn[0], mx[0], [-2, -1, 0, 1, 2], y_axis=(k == 0))
 
     # Colour bar: one segment per band, ticked at the band edges.
-    seg, top = 54, pad + side + 14
+    seg, top = 54, pad + side + below + 14
     for i in range(len(EDGES) + 1):
-        f.rect(pad + i * seg, top, seg, 11, f'v{i}')
-    f.rect(pad, top, seg * (len(EDGES) + 1), 11, 's-rule', 0.8)
+        f.rect(pad + left + i * seg, top, seg, 11, f'v{i}')
+    f.rect(pad + left, top, seg * (len(EDGES) + 1), 11, 's-rule', 0.8)
     for i, e in enumerate(EDGES):
-        x = pad + (i + 1) * seg
+        x = pad + left + (i + 1) * seg
         f.line(x, top + 11, x, top + 15, 's-rule', 0.8)
         f.text(x, top + 27, f'{e:g}', 't-sm', anchor='middle')
-    f.text(pad + seg * (len(EDGES) + 1) + 12, top + 10, 'speed, free stream = 1', 't-sm')
+    f.text(pad + left + seg * (len(EDGES) + 1) + 12, top + 10, 'speed, free stream = 1', 't-sm')
     return f
 
 

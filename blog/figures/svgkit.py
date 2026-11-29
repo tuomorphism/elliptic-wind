@@ -496,6 +496,27 @@ def _pdf_text(s: str) -> str:
     return s.replace('\\', r'\\').replace('(', r'\(').replace(')', r'\)')
 
 
+def axes_box(fig: Fig, x0, y0, side, lo, hi, ticks, xlabel='x', ylabel='y', y_axis=True):
+    """Ticks and titles outside a square panel mapping `[lo, hi]` to `side`.
+
+    The y axis is inverted, as everywhere else here. Titles sit at the end of
+    each axis rather than rotated alongside it, since the PDF backend writes
+    text on an unrotated matrix only.
+    """
+    for t in ticks:
+        x = x0 + (t - lo) / (hi - lo) * side
+        fig.line(x, y0 + side, x, y0 + side + 4, 's-rule', 1.0)
+        fig.text(x, y0 + side + 16, f'{t:g}', 't-sm', anchor='middle')
+        if y_axis:
+            y = y0 + side - (t - lo) / (hi - lo) * side
+            fig.line(x0 - 4, y, x0, y, 's-rule', 1.0)
+            fig.text(x0 - 8, y + 3.5, f'{t:g}', 't-sm', anchor='end')
+    fig.text(x0 + side + 8, y0 + side + 4, xlabel, 't-sm')
+    if y_axis:
+        fig.text(x0 - 26, y0 + side + 16, ylabel, 't-sm')
+    return fig
+
+
 def axes(fig: Fig, x0, y0, x1, y1, cls='s-ink', w=1.2):
     """A plain left/bottom axis pair with its corner at (x0, y1)."""
     fig.line(x0, y1, x1, y1, cls, w)

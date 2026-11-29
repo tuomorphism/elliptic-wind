@@ -31,7 +31,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from svgkit import Fig  # noqa: E402
+from svgkit import Fig, axes_box  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT_JSON = os.path.join(ROOT, 'out')
@@ -118,16 +118,17 @@ def flow_net(theme):
     scenes = [w for w in (load('wind-circle.json'), load('wind-square.json')) if w]
     if not scenes:
         return None
-    pad, side, gap, key = 10, 430, 22, 34
-    W = pad * 2 + side * len(scenes) + gap * (len(scenes) - 1)
-    H = pad * 2 + side + key
+    pad, side, gap, key = 10, 430, 34, 34
+    left, below = 30, 26
+    W = pad * 2 + left + side * len(scenes) + gap * (len(scenes) - 1) + 14
+    H = pad * 2 + side + below + key
     f = Fig(W, H, 'Flow nets of the solved potential flow past a circle and a square: '
                   'streamlines crossing equipotential lines at right angles.', theme)
 
     for k, w in enumerate(scenes):
         n, h, mn, mx = w['n'], w['h'], w['min'], w['max']
         cells = w['field']
-        x0 = pad + k * (side + gap)
+        x0 = pad + left + k * (side + gap)
         sc = side / (mx[0] - mn[0])
 
         def px(p, x0=x0, mn=mn, sc=sc):
@@ -155,12 +156,13 @@ def flow_net(theme):
             f.poly([px(p) for p in o], 'bg-ink', closed=True)
             f.poly([px(p) for p in o], 's-ink', 1.6, closed=True)
         f.rect(x0, pad, side, side, 's-rule', 1.2)
+        axes_box(f, x0, pad, side, mn[0], mx[0], [-2, -1, 0, 1, 2], y_axis=(k == 0))
 
-    y = pad + side + 20
-    f.line(pad, y - 4, pad + 26, y - 4, 's-mc', 1.6)
-    f.text(pad + 32, y, 'streamlines', 't-sm')
-    f.line(pad + 150, y - 4, pad + 176, y - 4, 's-det', 1.0)
-    f.text(pad + 182, y, f'equipotentials, step {STEP:g}', 't-sm')
+    y = pad + side + below + 20
+    f.line(pad + left, y - 4, pad + left + 26, y - 4, 's-mc', 1.6)
+    f.text(pad + left + 32, y, 'streamlines', 't-sm')
+    f.line(pad + left + 150, y - 4, pad + left + 176, y - 4, 's-det', 1.0)
+    f.text(pad + left + 182, y, f'equipotentials, step {STEP:g}', 't-sm')
     return f
 
 
