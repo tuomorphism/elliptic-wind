@@ -39,7 +39,7 @@ Before getting into the details of the paper, here is what the implemented solve
 
 Streamlines and equipotentials together make what is classically called a flow net, and the two families always cross at right angles since $u = \nabla \phi$. Most of the information is in the spacing: tight contours above and below each obstacle mean fast wind, wide gaps in front of and behind it mean the flow has nearly stopped. Note that in the square case we have these "singularities" in the equipotentials due to the straight corners.
 
-# 
+# How to find the wind?
 
 ## From the PDE to a Markov Chain
 
@@ -84,7 +84,7 @@ H_{ij} &\geq 0 \\
 \end{aligned}
 $$
 
-for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the connection can be made that $H_i$ is a probability distribution over the different faces $\Gamma_j$. Both properties come for free from counting, since every walk ends on exactly one panel. What they cost us is the piecewise constant assumption that got us here, because collapsing the data onto panel centres is a bias that stays put however many walks we run, and only finer panels remove it.
+for all interior points $x_i$ and the boundary faces $\Gamma_j$. Therefore, the connection can be made that $H_i$ is a probability distribution over the different faces $\Gamma_j$. Both follow from each walk ending on exactly one panel. The piecewise constant assumption is not free though, since collapsing the data onto panel centres biases the result, and that bias does not go away with more walks, only with finer panels.
 
 ## Cutting the domain into tiles
 
