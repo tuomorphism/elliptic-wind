@@ -36,7 +36,6 @@ ERR_LIGHT = {'e0': '#1f54c8', 'e1': '#6f88c9', 'e2': '#bcc4d2', 'e3': '#e7ecf3',
              'e4': '#e2cba4', 'e5': '#c08a3e', 'e6': '#9c5f12'}
 ERR_DARK = {'e0': '#84a9ff', 'e1': '#6a84c0', 'e2': '#3b4556', 'e3': '#222a36',
             'e4': '#5a4526', 'e5': '#b07f3d', 'e6': '#e0a95f'}
-ERR_RULES = '\n'.join(f'.e{i}{{fill:var(--e{i});stroke:none}}' for i in range(7))
 
 # Speed ramp, diverging about the free stream |U| = 1: blue sheltered, ochre
 # accelerated. Same hues as the two-colour convention, so it reads consistently.
@@ -44,8 +43,6 @@ SPEED_LIGHT = {'v0': '#1f54c8', 'v1': '#6f88c9', 'v2': '#aab3c2', 'v3': '#d8cdb8
                'v4': '#c08a3e', 'v5': '#9c5f12'}
 SPEED_DARK = {'v0': '#84a9ff', 'v1': '#6a84c0', 'v2': '#4a5466', 'v3': '#6b5632',
               'v4': '#b07f3d', 'v5': '#e0a95f'}
-SPEED_RULES = '\n'.join(f'.v{i}{{fill:var(--v{i});stroke:none}}.sv{i}{{stroke:var(--v{i});fill:none}}'
-                         for i in range(6))
 SPEED_EDGES = [0.6, 0.9, 1.0, 1.15, 1.4]
 
 
@@ -200,7 +197,7 @@ def interface_panels(theme):
         return None
     s = scene(t, 'cylinder')
     (x0, y0), (x1, y1) = s['min'], s['max']
-    W, H = 620, 580
+    W, H = 620, 640
     pad, side = 50, 500
     sc = side / max(x1 - x0, y1 - y0)
     f = Fig(W, H, 'The decomposed cylinder scene: interface panels carrying the unknowns, the '
@@ -268,7 +265,7 @@ def field_error(theme):
     H = pad + side + 120
     f = Fig(W, H, 'Signed error of the tabulated interior field against the exact potential, on '
                   'the N by N collocation grid.', theme)
-    f.add_css(ERR_LIGHT, ERR_DARK, ERR_RULES)
+    f.add_palette(ERR_LIGHT, ERR_DARK)
     cell = side / n
     for k, (e, x) in enumerate(zip(est, exact)):
         if e is None or x is None:
@@ -345,10 +342,10 @@ def wind_field(theme):
     cells = w['field']
     W = 620
     pad, side = 46, 520
-    H = pad + side + 118
+    H = pad + side + 136
     f = Fig(W, H, 'Speed and streamlines of the solved potential flow past the obstacle, from '
                   'central differences on the tabulated collocation grid.', theme)
-    f.add_css(SPEED_LIGHT, SPEED_DARK, SPEED_RULES)
+    f.add_palette(SPEED_LIGHT, SPEED_DARK)
     sc = side / (mx[0] - mn[0])
     cell = side / n
 
@@ -385,10 +382,11 @@ def wind_field(theme):
     for i, lab in enumerate(labels):
         f.rect(pad + i * 95, y - 9, 22, 9, f'v{i}')
         f.text(pad + i * 95 + 27, y, lab, 't-sm')
-    f.text(pad, y + 20, 'speed, free stream = 1; faint grid = tile interfaces; '
-                        'thin lines are streamlines of the differenced field', 't-muted')
-    f.text(pad, y + 38, f'{w["samples_per_panel"]} walks per panel, {w["unknowns"]} unknown panels, '
-                        f'solve {w["solve_seconds"]:.2f}s + operators {w["field_seconds"]:.2f}s', 't-muted')
+    f.lines(['speed, free stream = 1; faint grid = tile interfaces',
+             'thin lines are streamlines of the differenced field',
+             f'{w["samples_per_panel"]} walks per panel, {w["unknowns"]} unknown panels, '
+             f'solve {w["solve_seconds"]:.2f}s + operators {w["field_seconds"]:.2f}s'],
+            pad, y + 20, 't-muted', 18)
     return f
 
 
@@ -404,7 +402,10 @@ FIGURES = {
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--out', default=DEFAULT_OUT, help='output directory (default: blog/figures)')
-    ap.add_argument('--theme', default='auto', choices=['auto', 'light', 'dark'])
+    ap.add_argument('--theme', default='auto', choices=['auto', 'light', 'dark'],
+                    help='PDF has no media queries, so auto writes the light palette there')
+    ap.add_argument('--format', default='svg', choices=['svg', 'pdf', 'both'],
+                    help='svg for the web, pdf for LaTeX or viewing (default: svg)')
     ap.add_argument('--only', action='append', choices=sorted(FIGURES))
     a = ap.parse_args()
     for name in (a.only or sorted(FIGURES)):
@@ -412,7 +413,8 @@ def main():
         if fig is None:
             print(f'skipped {name}: missing input in out/ (see the module docstring)', file=sys.stderr)
             continue
-        print(fig.save(a.out, name))
+        for p in fig.save(a.out, name, a.format):
+            print(p)
 
 
 if __name__ == '__main__':

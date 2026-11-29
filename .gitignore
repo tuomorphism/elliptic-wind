@@ -3,4 +3,5 @@
 /docs/walkthrough/build
 /wods.pdf
 /blog/figures/*.svg
+/blog/figures/*.pdf
 __pycache__/

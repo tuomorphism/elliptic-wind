@@ -30,20 +30,38 @@ def fair_game(theme):
     f = Fig(920, 300, 'A random walk from an interior point to the boundary, beside the '
                       'sequence of values it stands on, which drifts nowhere because every '
                       'step is an unbiased bet.', theme)
-    # the domain
-    f.rect(20, 30, 330, 240, 's-ink', 1.6)
-    f.text(20, 22, 'dirichlet boundary: u = g known here', 't-sm')
-    f.wall([(215, 110), (293, 110), (293, 156), (215, 156)])
-    f.text(254, 138, 'wall', 't-sm', anchor='middle')
-    # the spheres the walk used, then the walk itself
-    walk = [(120, 190), (166, 148), (140, 108), (108, 72), (92, 31)]
-    for (cx, cy), (nx, ny) in zip(walk, walk[1:]):
-        f.circle(cx, cy, math.dist((cx, cy), (nx, ny)), 's-rule', 1.0)
+    box = (20.0, 30.0, 350.0, 270.0)          # x0, y0, x1, y1
+    wall = (215.0, 110.0, 293.0, 156.0)
+    f.rect(box[0], box[1], box[2] - box[0], box[3] - box[1], 's-ink', 1.6)
+    f.wall([(wall[0], wall[1]), (wall[2], wall[1]), (wall[2], wall[3]), (wall[0], wall[3])])
+    f.text((wall[0] + wall[2]) / 2, (wall[1] + wall[3]) / 2 + 4, 'wall', 't-sm', anchor='middle')
+
+    def radius(p):
+        """Distance to the nearest boundary: this is what sets the step size,
+        so the drawn circles must actually fit inside the domain."""
+        bx = min(p[0] - box[0], box[2] - p[0], p[1] - box[1], box[3] - p[1])
+        dx = max(wall[0] - p[0], 0.0, p[0] - wall[2])
+        dy = max(wall[1] - p[1], 0.0, p[1] - wall[3])
+        return min(bx, math.hypot(dx, dy))
+
+    # Each step lands on its own circle, so the walk is geometrically honest.
+    p = (120.0, 190.0)
+    steps = []
+    for deg in (-62.0, -78.0, -95.0):
+        r = radius(p)
+        if r < 2.0:                           # inside the eps-shell: stop
+            break
+        steps.append((p, r))
+        p = (p[0] + r * math.cos(math.radians(deg)), p[1] + r * math.sin(math.radians(deg)))
+    for (c, r) in steps:
+        f.circle(c[0], c[1], r, 's-rule', 1.0)
+    walk = [c for c, _ in steps] + [p]
     f.poly(walk, 's-mc', 2.0)
     for i, (x, y) in enumerate(walk):
         f.circle(x, y, 4.5 if i in (0, len(walk) - 1) else 3, 'f-mc')
-    f.text(104, 207, 'x0', 't-mc')
-    f.text(100, 24, 'X_T', 't-mc')
+    f.text(walk[0][0] - 16, walk[0][1] + 17, 'x0', 't-mc')
+    f.text(walk[-1][0] + 9, walk[-1][1] + 15, 'X_T', 't-mc')
+    f.text(box[0], 290, 'the walk stops on the Dirichlet boundary, where u = g is known', 't-sm')
 
     # the value sequence
     axes(f, 430, 46, 880, 270)
@@ -52,25 +70,27 @@ def fair_game(theme):
     f.text(404, 52, 'u', 't-muted', anchor='end')
     f.line(430, 170, 880, 170, 's-det', 1.3, dash='6 4')
     f.text(880, 163, 'u(x0) - the answer', 't-det', anchor='end')
-    # each step: the spread it could have landed in, centred on where it is
+    # Each step's reachable range, centred on the value it starts from: the
+    # spread is real, the centre never moves. That is the martingale.
     seq = [(430, 170), (518, 140), (606, 123), (694, 96), (782, 112), (870, 112)]
-    spread = [42, 54, 47, 54]
-    for (x, y), s in zip(seq[1:5], spread):
-        prev_y = seq[seq.index((x, y)) - 1][1]
-        f.line(x, prev_y - s, x, prev_y + s, 's-rule', 1.0)
+    for k in range(1, 5):
+        x, prev_y = seq[k][0], seq[k - 1][1]
+        half = min(52.0, prev_y - 56.0, 262.0 - prev_y)
+        f.line(x, prev_y - half, x, prev_y + half, 's-rule', 1.0)
         f.circle(x, prev_y, 2.4, 'f-mc', opacity=0.45)
     f.poly(seq, 's-mc', 2.0)
     f.circle(430, 170, 4, 'f-mc')
     f.circle(870, 112, 4.5, 'f-mc')
     f.text(856, 100, 'g(X_T)', 't-mc', anchor='end')
-    f.text(520, 238, 'each step: spread, no drift', 't-muted')
+    f.text(470, 238, 'grey bars: where the next step could land, centred on', 't-muted')
+    f.text(470, 254, 'the value it starts from - spread, but no drift', 't-muted')
     return f
 
 
 # --------------------------------------------------------------------------
 def sphere_vs_star(theme):
     """Why Neumann walls need Walk on Stars."""
-    f = Fig(760, 290, 'Near a wall a sphere step must shrink to the wall distance, while a '
+    f = Fig(760, 312, 'Near a wall a sphere step must shrink to the wall distance, while a '
                       'star-shaped step may touch the wall and keep its full radius.', theme)
     f.text(30, 26, 'Walk on Spheres', 't')
     f.line(30, 200, 330, 200, 's-wall', 1.6)
@@ -82,16 +102,17 @@ def sphere_vs_star(theme):
     f.circle(180, 160, 4, 'f-mc')
     f.text(190, 152, 'x', 't-mc')
     f.line(180, 160, 180, 200, 's-det', 1.3, dash='4 3')
-    f.lines(['radius <= distance to the wall,', 'so the steps shrink to nothing'], 100, 92)
+    f.lines(['radius <= distance to the wall,', 'so the steps shrink to nothing'], 30, 266)
 
     f.text(420, 26, 'Walk on Stars', 't')
     f.line(420, 200, 730, 200, 's-wall', 1.6)
     # the star region: the disc about x, clipped by the wall it can see
     cx, cy, r = 575, 160, 82
-    f.path(f'M {cx} {cy} m -{r} 0 a {r} {r} 0 1 1 {2 * r} 0 L {cx + r} 200 L {cx - r} 200 Z',
-           'bg-mc', opacity=0.55)
+    # Top half of the disc, closed down onto the wall: the region x can see.
+    f.shape([('m', cx - r, cy), ('a', cx, cy, r, 180, 360), ('l', cx + r, 200), ('l', cx - r, 200)],
+            'bg-mc', opacity=0.55)
     f.circle(cx, cy, r, 's-mc', 1.5, dash='3 3')
-    f.path(f'M {cx - r} {cy} a {r} {r} 0 0 1 {2 * r} 0', 's-mc', 2.0)
+    f.arc(cx, cy, r, 180, 360, 's-mc', 2.0)
     f.line(cx - r, 200, cx + r, 200, 's-mc', 2.0)
     f.line(cx - r, cy, cx - r, 200, 's-mc', 1.2)
     f.line(cx + r, cy, cx + r, 200, 's-mc', 1.2)
@@ -99,8 +120,8 @@ def sphere_vs_star(theme):
         f.line(cx, cy, ex, ey, 's-mc', 1.3, opacity=0.8)
     f.circle(cx, cy, 4, 'f-mc')
     f.text(585, 152, 'x', 't-mc')
-    f.lines(['the region may touch the wall;', 'a ray stops on it, and reflects'], 420, 92)
     f.text(420, 222, 'Neumann wall', 't-sm')
+    f.lines(['the region may touch the wall;', 'a ray stops on it, and reflects'], 420, 266)
     return f
 
 
@@ -134,14 +155,14 @@ def decomposition(theme):
     f.rect(665, 58, 160, 160, 's-mc', 2.0)
     f.line(665, 218, 825, 218, 's-ink', 2.6)
     f.circle(800, 88, 26, 'bg-ink')
-    f.path('M 800 62 a 26 26 0 0 1 0 52', 's-wall', 1.6)
+    f.arc(800, 88, 26, 270, 450, 's-wall', 1.6)
     f.circle(745, 150, 4, 'f-mc')
     f.poly([(745, 150), (710, 120), (690, 60)], 's-mc', 1.2, opacity=0.7)
     f.poly([(745, 150), (780, 130), (824, 150)], 's-mc', 1.2, opacity=0.7)
     f.text(840, 110, 'artificial', 't-mc')
     f.text(840, 126, 'Dirichlet', 't-mc')
-    f.text(665, 240, 'solid = physical Dirichlet, dashed = wall', 't-muted')
-    f.text(665, 256, 'walks inside a tile stop on its interfaces', 't-mc')
+    f.text(665, 240, 'solid = Dirichlet, dashed = wall', 't-muted')
+    f.text(665, 256, 'walks stop on the interfaces', 't-mc')
     return f
 
 
@@ -228,8 +249,8 @@ def chain_to_laplacian(theme):
         f.circle(x, 90, 16, 's-det' if absorbing else 's-mc', 1.6)
         f.text(x, 95, name, 't-det' if absorbing else 't-mc', anchor='middle')
     for x, _, _ in states[1:4]:
-        f.path(f'M {x - 14} 80 q -30 -22 -60 0', 's-rule', 1.2, arrow=True)
-        f.path(f'M {x + 14} 80 q 30 -22 60 0', 's-rule', 1.2, arrow=True)
+        f.quad(x - 14, 80, x - 44, 58, x - 74, 80, 's-rule', 1.2, arrow=True)
+        f.quad(x + 14, 80, x + 44, 58, x + 74, 80, 's-rule', 1.2, arrow=True)
     f.text(240, 44, 'every arrow has probability 1/2', 't-muted', anchor='middle')
     f.text(20, 140, 'absorbing: value known', 't-det')
     f.text(20, 156, 'transient: value unknown', 't-mc')
@@ -304,12 +325,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--out', default=DEFAULT_OUT, help='output directory (default: blog/figures)')
     ap.add_argument('--theme', default='auto', choices=['auto', 'light', 'dark'],
-                    help='auto follows the reader\'s prefers-color-scheme (default)')
+                    help='auto follows the reader\'s prefers-color-scheme (default); PDF has no '
+                         'media queries, so auto writes the light palette there')
+    ap.add_argument('--format', default='svg', choices=['svg', 'pdf', 'both'],
+                    help='svg for the web, pdf for LaTeX or viewing (default: svg)')
     ap.add_argument('--only', action='append', choices=sorted(FIGURES),
                     help='generate just this figure (repeatable)')
     a = ap.parse_args()
     for name in (a.only or sorted(FIGURES)):
-        print(FIGURES[name](a.theme).save(a.out, name))
+        for p in FIGURES[name](a.theme).save(a.out, name, a.format):
+            print(p)
 
 
 if __name__ == '__main__':

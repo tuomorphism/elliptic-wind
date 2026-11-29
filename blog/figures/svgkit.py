@@ -1,32 +1,34 @@
 #!/usr/bin/env python3
-"""A small dependency-free SVG writer for the blog figures.
+"""A small dependency-free vector-figure writer with SVG and PDF backends.
 
-The figures are standalone `.svg` files embedded in markdown with `<img>`, so
-`currentColor` never reaches them and the page's CSS cannot style them. Each
-file therefore carries its own palette in a `<style>` block. With
-`theme="auto"` (the default) that block also carries a `prefers-color-scheme`
-override, so one file follows the reader's light/dark setting; `theme="light"`
-or `"dark"` emits a single fixed palette for sites that pin one.
+Figures are built once through [`Fig`] and written as either:
+
+* **SVG**, for embedding in a web page. The file carries its own palette in a
+  `<style>` block, because an `<img>`-embedded SVG gets no CSS from the page;
+  with `theme="auto"` it also carries a `prefers-color-scheme` override, so one
+  file follows the reader's light/dark setting.
+* **PDF**, for LaTeX (`\\includegraphics`) or just for viewing. A PDF has no
+  media queries, so it is single-theme: `theme="auto"` writes the light
+  palette, and `theme="dark"` writes a dark one.
+
+The PDF is written here rather than converted, so no rsvg/cairo/inkscape is
+needed. Text uses the base-14 Courier face, whose 600/1000 advance width
+matches the monospace stack the SVG asks for, so labels land identically in
+both backends. Courier is encoded as WinAnsi: keep label text to ASCII (plus
+`× ² · ±`), which `_pdf_text` enforces by transliterating anything else.
 
 The palette has two semantic hues, used the same way in every figure:
 
     mc    anything estimated by Monte Carlo
     det   anything solved deterministically
     ink   geometry and structure; muted/rule for scaffolding
-
-Classes: stroke `s-ink s-mc s-det s-rule s-wall`, fill `f-ink f-mc f-det
-f-muted bg-mc bg-det bg-ink`, text `t t-sm t-mc t-det t-muted`. Fills default
-to none and strokes to none, so a shape only paints what it is given.
 """
 from __future__ import annotations
 
 import html
+import math
 import os
-
-
-def _n(v) -> str:
-    """Coordinates at 2 dp: plenty for a drawing, and much smaller on disk."""
-    return f'{round(float(v), 2):g}'
+import zlib
 
 # Light palette, then the dark overrides. Blue-biased neutrals; `mc` is an
 # ultramarine and `det` an ochre, both legible on either ground.
@@ -39,132 +41,183 @@ DARK = {
     'mc': '#84a9ff', 'mc-soft': '#1b2744', 'det': '#e0a95f', 'det-soft': '#352917',
 }
 
-_RULES = """
-svg{color-scheme:light dark;font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
-.s-ink{stroke:var(--ink);fill:none}
-.s-mc{stroke:var(--mc);fill:none}
-.s-det{stroke:var(--det);fill:none}
-.s-rule{stroke:var(--rule);fill:none}
-.s-wall{stroke:var(--ink);fill:none;stroke-dasharray:5 4}
-.f-ink{fill:var(--ink);stroke:none}
-.f-mc{fill:var(--mc);stroke:none}
-.f-det{fill:var(--det);stroke:none}
-.f-muted{fill:var(--muted);stroke:none}
-.bg-mc{fill:var(--mc-soft);stroke:none}
-.bg-det{fill:var(--det-soft);stroke:none}
-.bg-ink{fill:var(--ink);stroke:none;opacity:.1}
-.t{fill:var(--ink);font-size:12px}
-.t-sm{fill:var(--muted);font-size:10.5px}
-.t-mc{fill:var(--mc);font-size:11.5px}
-.t-det{fill:var(--det);font-size:11.5px}
-.t-muted{fill:var(--muted);font-size:11px}
-""".strip()
+# Single source of truth for both backends: class -> stroke/fill token, dash,
+# opacity, font size. The SVG stylesheet is generated from this.
+STYLES = {
+    's-ink': {'stroke': 'ink'},
+    's-mc': {'stroke': 'mc'},
+    's-det': {'stroke': 'det'},
+    's-rule': {'stroke': 'rule'},
+    's-wall': {'stroke': 'ink', 'dash': (5, 4)},
+    'f-ink': {'fill': 'ink'},
+    'f-mc': {'fill': 'mc'},
+    'f-det': {'fill': 'det'},
+    'f-muted': {'fill': 'muted'},
+    'f-rule': {'fill': 'rule'},
+    'bg-mc': {'fill': 'mc-soft'},
+    'bg-det': {'fill': 'det-soft'},
+    'bg-ink': {'fill': 'ink', 'opacity': 0.1},
+    't': {'fill': 'ink', 'size': 12},
+    't-sm': {'fill': 'muted', 'size': 10.5},
+    't-mc': {'fill': 'mc', 'size': 11.5},
+    't-det': {'fill': 'det', 'size': 11.5},
+    't-muted': {'fill': 'muted', 'size': 11},
+}
+
+FONT_STACK = '"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace'
+# Courier and IBM Plex Mono share this advance width, so anchoring agrees.
+CHAR_W = 0.6
+ARROW_LEN, ARROW_HALF = 7.0, 3.0
+
+# Characters WinAnsi cannot carry, mapped to something readable.
+TRANSLIT = {
+    '→': '->', '←': '<-', '↑': '^', '↓': 'v',
+    '≤': '<=', '≥': '>=', '≈': '~', '−': '-',
+    'ε': 'eps', 'φ': 'phi', 'ψ': 'psi', 'Δ': 'D',
+    'σ': 'sigma', 'θ': 'theta', 'Ω': 'Omega', 'Γ': 'Gamma',
+    '…': '...', '–': '-', '—': '--', '‘': "'", '’': "'",
+    '“': '"', '”': '"',
+}
 
 
-def _tokens(d: dict) -> str:
-    return ';'.join(f'--{k}:{v}' for k, v in d.items())
+def _n(v) -> str:
+    """Coordinates at 2 dp: plenty for a drawing, and much smaller on disk."""
+    return f'{round(float(v), 2):g}'
+
+
+def _dash(d):
+    """Dash patterns may be given as `'6 4'` or `(6, 4)`; normalise to numbers."""
+    if d is None:
+        return None
+    if isinstance(d, str):
+        return tuple(float(v) for v in d.split())
+    return tuple(d)
+
+
+def _rgb(hex_colour: str) -> tuple[float, float, float]:
+    h = hex_colour.lstrip('#')
+    return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def text_width(s: str, size: float) -> float:
+    return CHAR_W * size * len(s)
+
+
+def _arc_cubics(cx, cy, r, a0, a1):
+    """Circular arc as cubic Bézier segments, angles in degrees (screen y-down).
+
+    Returns the start point and a list of `(c1, c2, end)` control triples.
+    """
+    start = (cx + r * math.cos(math.radians(a0)), cy + r * math.sin(math.radians(a0)))
+    sweep = a1 - a0
+    steps = max(1, math.ceil(abs(sweep) / 90.0))
+    out, a = [], a0
+    for _ in range(steps):
+        d = sweep / steps
+        b = a + d
+        ra, rb = math.radians(a), math.radians(b)
+        k = 4.0 / 3.0 * math.tan(math.radians(d) / 4.0)
+        p0 = (cx + r * math.cos(ra), cy + r * math.sin(ra))
+        p1 = (cx + r * math.cos(rb), cy + r * math.sin(rb))
+        c1 = (p0[0] - k * r * math.sin(ra), p0[1] + k * r * math.cos(ra))
+        c2 = (p1[0] + k * r * math.sin(rb), p1[1] - k * r * math.cos(rb))
+        out.append((c1, c2, p1))
+        a = b
+    return start, out
 
 
 class Fig:
-    """An SVG canvas. Call the drawing helpers, then `save()`."""
+    """A figure. Call the drawing helpers, then `save()`."""
 
     def __init__(self, width: int, height: int, label: str, theme: str = 'auto'):
         self.w, self.h, self.label, self.theme = width, height, label, theme
-        self.body: list[str] = []
-        self._needs_arrow = False
+        self.items: list[dict] = []
         self._light: dict[str, str] = {}
         self._dark: dict[str, str] = {}
-        self._rules: list[str] = []
 
-    def add_css(self, light: dict, dark: dict, rules: str):
-        """Extra palette tokens (per theme) and the rules that use them.
+    # -- palette ------------------------------------------------------------
+    def add_palette(self, light: dict, dark: dict):
+        """Extra fill classes for data colours, one per key, per theme.
 
-        For data colours: a mark's hue carries a value, so it cannot come from
-        the shared `mc`/`det` pair, but it still has to read on both grounds.
+        A mark whose hue carries a value cannot take it from the shared
+        `mc`/`det` pair, but it still has to read on both grounds.
         """
         self._light.update(light)
         self._dark.update(dark)
-        self._rules.append(rules.strip())
+        for k in light:
+            STYLES.setdefault(k, {'fill': k})
         return self
 
+    def _tokens(self, dark: bool) -> dict:
+        base = dict(DARK if dark else LIGHT)
+        base.update(self._dark if dark else self._light)
+        return base
+
+    def _style(self, cls: str) -> dict:
+        return STYLES.get(cls, {'stroke': 'ink'})
+
     # -- primitives ---------------------------------------------------------
+    def _add(self, **kw):
+        if 'dash' in kw:
+            kw['dash'] = _dash(kw['dash'])
+        self.items.append(kw)
+        return self
+
     def line(self, x1, y1, x2, y2, cls='s-ink', w=1.4, dash=None, arrow=False, opacity=None):
-        a = [f'class="{cls}"', f'x1="{_n(x1)}"', f'y1="{_n(y1)}"', f'x2="{_n(x2)}"', f'y2="{_n(y2)}"',
-             f'stroke-width="{w:g}"']
-        if dash:
-            a.append(f'stroke-dasharray="{dash}"')
-        if opacity is not None:
-            a.append(f'opacity="{opacity:g}"')
+        self._add(op='line', p=(x1, y1, x2, y2), cls=cls, sw=w, dash=dash, opacity=opacity)
         if arrow:
-            self._needs_arrow = True
-            a.append('marker-end="url(#arrow)"')
-        self.body.append(f'<line {" ".join(a)}/>')
+            self._arrow_head(x1, y1, x2, y2, cls, opacity)
         return self
 
     def rect(self, x, y, w, h, cls='s-ink', sw=1.4, dash=None, rx=None, opacity=None):
-        a = [f'class="{cls}"', f'x="{_n(x)}"', f'y="{_n(y)}"', f'width="{_n(w)}"', f'height="{_n(h)}"']
-        if cls.startswith('s-') or cls == 's-wall':
-            a.append(f'stroke-width="{sw:g}"')
-        if dash:
-            a.append(f'stroke-dasharray="{dash}"')
-        if rx:
-            a.append(f'rx="{rx:g}"')
-        if opacity is not None:
-            a.append(f'opacity="{opacity:g}"')
-        self.body.append(f'<rect {" ".join(a)}/>')
-        return self
+        return self._add(op='rect', p=(x, y, w, h), cls=cls, sw=sw, dash=dash, rx=rx, opacity=opacity)
 
     def circle(self, cx, cy, r, cls='f-ink', sw=1.4, dash=None, opacity=None):
-        a = [f'class="{cls}"', f'cx="{_n(cx)}"', f'cy="{_n(cy)}"', f'r="{_n(r)}"']
-        if cls.startswith('s-'):
-            a.append(f'stroke-width="{sw:g}"')
-        if dash:
-            a.append(f'stroke-dasharray="{dash}"')
-        if opacity is not None:
-            a.append(f'opacity="{opacity:g}"')
-        self.body.append(f'<circle {" ".join(a)}/>')
-        return self
-
-    def path(self, d, cls='s-ink', sw=1.4, dash=None, opacity=None, arrow=False):
-        a = [f'class="{cls}"', f'd="{d}"']
-        if cls.startswith('s-'):
-            a.append(f'stroke-width="{sw:g}"')
-        if dash:
-            a.append(f'stroke-dasharray="{dash}"')
-        if opacity is not None:
-            a.append(f'opacity="{opacity:g}"')
-        if arrow:
-            self._needs_arrow = True
-            a.append('marker-end="url(#arrow)"')
-        self.body.append(f'<path {" ".join(a)}/>')
-        return self
+        return self._add(op='circle', p=(cx, cy, r), cls=cls, sw=sw, dash=dash, opacity=opacity)
 
     def poly(self, pts, cls='s-mc', sw=1.6, dash=None, opacity=None, closed=False, arrow=False):
-        d = ' '.join(f'{_n(x)},{_n(y)}' for x, y in pts)
-        tag = 'polygon' if closed else 'polyline'
-        a = [f'class="{cls}"', f'points="{d}"']
-        if cls.startswith('s-'):
-            a.append(f'stroke-width="{sw:g}"')
-        if dash:
-            a.append(f'stroke-dasharray="{dash}"')
-        if opacity is not None:
-            a.append(f'opacity="{opacity:g}"')
+        pts = [(float(x), float(y)) for x, y in pts]
+        self._add(op='poly', pts=pts, cls=cls, sw=sw, dash=dash, opacity=opacity, closed=closed)
+        if arrow and len(pts) >= 2:
+            (x1, y1), (x2, y2) = pts[-2], pts[-1]
+            self._arrow_head(x1, y1, x2, y2, cls, opacity)
+        return self
+
+    def arc(self, cx, cy, r, a0, a1, cls='s-ink', sw=1.4, dash=None, opacity=None):
+        """Circular arc from `a0` to `a1` degrees, measured in screen space
+        (y down, so angles run clockwise on screen)."""
+        return self._add(op='arc', p=(cx, cy, r, a0, a1), cls=cls, sw=sw, dash=dash, opacity=opacity)
+
+    def shape(self, parts, cls='s-ink', sw=1.4, dash=None, opacity=None, closed=True):
+        """A path of straight and circular pieces.
+
+        `parts` is a list of `('m'|'l', x, y)` or `('a', cx, cy, r, a0, a1)`.
+        """
+        return self._add(op='shape', parts=list(parts), cls=cls, sw=sw, dash=dash, opacity=opacity, closed=closed)
+
+    def quad(self, x0, y0, cx, cy, x1, y1, cls='s-rule', sw=1.4, dash=None, opacity=None, arrow=False):
+        """Quadratic Bézier, for curved connectors."""
+        self._add(op='quad', p=(x0, y0, cx, cy, x1, y1), cls=cls, sw=sw, dash=dash, opacity=opacity)
         if arrow:
-            self._needs_arrow = True
-            a.append('marker-end="url(#arrow)"')
-        self.body.append(f'<{tag} {" ".join(a)}/>')
+            self._arrow_head(cx, cy, x1, y1, cls, opacity)
         return self
 
     def text(self, x, y, s, cls='t', anchor='start', size=None, opacity=None):
-        a = [f'class="{cls}"', f'x="{_n(x)}"', f'y="{_n(y)}"']
-        if anchor != 'start':
-            a.append(f'text-anchor="{anchor}"')
-        if size:
-            a.append(f'font-size="{size:g}px"')
-        if opacity is not None:
-            a.append(f'opacity="{opacity:g}"')
-        self.body.append(f'<text {" ".join(a)}>{html.escape(str(s))}</text>')
-        return self
+        return self._add(op='text', p=(x, y), s=str(s), cls=cls, anchor=anchor, size=size, opacity=opacity)
+
+    def _arrow_head(self, x1, y1, x2, y2, cls, opacity):
+        dx, dy = x2 - x1, y2 - y1
+        L = math.hypot(dx, dy)
+        if L < 1e-9:
+            return
+        ux, uy = dx / L, dy / L
+        bx, by = x2 - ARROW_LEN * ux, y2 - ARROW_LEN * uy
+        fill = 'f-' + cls[2:] if cls.startswith('s-') and 'f-' + cls[2:] in STYLES else 'f-ink'
+        self._add(
+            op='poly',
+            pts=[(x2, y2), (bx - ARROW_HALF * uy, by + ARROW_HALF * ux), (bx + ARROW_HALF * uy, by - ARROW_HALF * ux)],
+            cls=fill, sw=0, dash=None, opacity=opacity, closed=True,
+        )
 
     # -- composites ---------------------------------------------------------
     def lines(self, label, x, y, cls='t-muted', dy=16):
@@ -198,36 +251,248 @@ class Fig:
             self.circle(x, y, r, cls, opacity=opacity)
         return self
 
-    # -- output -------------------------------------------------------------
+    # -- SVG backend --------------------------------------------------------
+    def _css(self) -> str:
+        def decls(cls, st):
+            out = []
+            if 'stroke' in st:
+                out.append(f'stroke:var(--{st["stroke"]})')
+                out.append('fill:none')
+            if 'fill' in st:
+                out.append(f'fill:var(--{st["fill"]})')
+                if 'stroke' not in st:
+                    out.append('stroke:none')
+            if 'dash' in st:
+                out.append('stroke-dasharray:' + ' '.join(f'{v:g}' for v in _dash(st['dash'])))
+            if 'opacity' in st:
+                out.append(f'opacity:{st["opacity"]}')
+            if 'size' in st:
+                out.append(f'font-size:{st["size"]}px')
+            return f'.{cls}{{' + ';'.join(out) + '}'
+
+        used = {it['cls'] for it in self.items}
+        rules = [f'svg{{color-scheme:light dark;font-family:{FONT_STACK}}}']
+        rules += [decls(c, STYLES[c]) for c in STYLES if c in used]
+        tok = lambda d: ';'.join(f'--{k}:{v}' for k, v in d.items())  # noqa: E731
+        head = [f'svg{{{tok(self._tokens(self.theme == "dark"))}}}']
+        if self.theme == 'auto':
+            rules.append(f'@media (prefers-color-scheme:dark){{svg{{{tok(self._tokens(True))}}}}}')
+        return '\n'.join(head + rules)
+
     def svg(self) -> str:
-        light = dict(LIGHT, **self._light)
-        dark = dict(DARK, **self._dark)
-        style = [_RULES] + self._rules
-        if self.theme == 'dark':
-            style.insert(0, 'svg{%s}' % _tokens(dark))
-        else:
-            style.insert(0, 'svg{%s}' % _tokens(light))
-            if self.theme == 'auto':
-                style.append('@media (prefers-color-scheme:dark){svg{%s}}' % _tokens(dark))
-        defs = ''
-        if self._needs_arrow:
-            defs = ('<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" '
-                    'markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
-                    '<path d="M 0 0 L 10 5 L 0 10 z" fill="var(--rule)"/></marker></defs>')
+        body = []
+        for it in self.items:
+            cls, op = it['cls'], it['op']
+            a = [f'class="{cls}"']
+            st = self._style(cls)
+            if 'stroke' in st and it.get('sw'):
+                a.append(f'stroke-width="{it["sw"]:g}"')
+            if it.get('dash'):
+                a.append('stroke-dasharray="' + ' '.join(f'{v:g}' for v in it['dash']) + '"')
+            if it.get('opacity') is not None:
+                a.append(f'opacity="{it["opacity"]:g}"')
+            if op == 'line':
+                x1, y1, x2, y2 = it['p']
+                a += [f'x1="{_n(x1)}"', f'y1="{_n(y1)}"', f'x2="{_n(x2)}"', f'y2="{_n(y2)}"']
+                body.append(f'<line {" ".join(a)}/>')
+            elif op == 'rect':
+                x, y, w, h = it['p']
+                a += [f'x="{_n(x)}"', f'y="{_n(y)}"', f'width="{_n(w)}"', f'height="{_n(h)}"']
+                if it.get('rx'):
+                    a.append(f'rx="{it["rx"]:g}"')
+                body.append(f'<rect {" ".join(a)}/>')
+            elif op == 'circle':
+                cx, cy, r = it['p']
+                a += [f'cx="{_n(cx)}"', f'cy="{_n(cy)}"', f'r="{_n(r)}"']
+                body.append(f'<circle {" ".join(a)}/>')
+            elif op == 'poly':
+                pts = ' '.join(f'{_n(x)},{_n(y)}' for x, y in it['pts'])
+                a.append(f'points="{pts}"')
+                body.append(f'<{"polygon" if it["closed"] else "polyline"} {" ".join(a)}/>')
+            elif op in ('arc', 'shape', 'quad'):
+                a.append(f'd="{self._svg_path(it)}"')
+                body.append(f'<path {" ".join(a)}/>')
+            elif op == 'text':
+                x, y = it['p']
+                a += [f'x="{_n(x)}"', f'y="{_n(y)}"']
+                if it['anchor'] != 'start':
+                    a.append(f'text-anchor="{"middle" if it["anchor"] == "middle" else "end"}"')
+                if it.get('size'):
+                    a.append(f'font-size="{it["size"]:g}px"')
+                body.append(f'<text {" ".join(a)}>{html.escape(it["s"])}</text>')
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w} {self.h}" '
             f'width="{self.w}" height="{self.h}" role="img" aria-label="{html.escape(self.label)}">\n'
             f'<title>{html.escape(self.label)}</title>\n'
-            f'<style>\n{chr(10).join(style)}\n</style>\n'
-            f'{defs}\n' + '\n'.join(self.body) + '\n</svg>\n'
+            f'<style>\n{self._css()}\n</style>\n' + '\n'.join(body) + '\n</svg>\n'
         )
 
-    def save(self, directory: str, name: str) -> str:
+    def _svg_path(self, it) -> str:
+        def cub(c1, c2, e):
+            return f'C {_n(c1[0])} {_n(c1[1])} {_n(c2[0])} {_n(c2[1])} {_n(e[0])} {_n(e[1])}'
+
+        if it['op'] == 'arc':
+            cx, cy, r, a0, a1 = it['p']
+            s, segs = _arc_cubics(cx, cy, r, a0, a1)
+            return f'M {_n(s[0])} {_n(s[1])} ' + ' '.join(cub(*g) for g in segs)
+        if it['op'] == 'quad':
+            x0, y0, cx, cy, x1, y1 = it['p']
+            return f'M {_n(x0)} {_n(y0)} Q {_n(cx)} {_n(cy)} {_n(x1)} {_n(y1)}'
+        d = []
+        for part in it['parts']:
+            if part[0] in ('m', 'l'):
+                d.append(('M' if part[0] == 'm' else 'L') + f' {_n(part[1])} {_n(part[2])}')
+            else:
+                _, cx, cy, r, a0, a1 = part
+                s, segs = _arc_cubics(cx, cy, r, a0, a1)
+                if not d:
+                    d.append(f'M {_n(s[0])} {_n(s[1])}')
+                else:
+                    d.append(f'L {_n(s[0])} {_n(s[1])}')
+                d += [cub(*g) for g in segs]
+        if it['closed']:
+            d.append('Z')
+        return ' '.join(d)
+
+    # -- PDF backend --------------------------------------------------------
+    def pdf(self) -> bytes:
+        tok = self._tokens(self.theme == 'dark')
+        alphas = sorted({it['opacity'] for it in self.items if it.get('opacity') is not None} |
+                        {STYLES[c].get('opacity') for c in STYLES if STYLES[c].get('opacity') is not None})
+        gs_names = {a: f'GS{i}' for i, a in enumerate(alphas)}
+        out = ['q', f'1 0 0 -1 0 {_n(self.h)} cm']
+
+        for it in self.items:
+            st = self._style(it['cls'])
+            op = it['op']
+            alpha = it['opacity'] if it.get('opacity') is not None else st.get('opacity')
+            out.append('q')
+            if alpha is not None and alpha in gs_names:
+                out.append(f'/{gs_names[alpha]} gs')
+            if 'stroke' in st:
+                r, g, b = _rgb(tok[st['stroke']])
+                out.append(f'{r:.3f} {g:.3f} {b:.3f} RG')
+                out.append(f'{it.get("sw", 1.0) or 1.0:g} w')
+            if 'fill' in st:
+                r, g, b = _rgb(tok[st['fill']])
+                out.append(f'{r:.3f} {g:.3f} {b:.3f} rg')
+            dash = _dash(it.get('dash') or st.get('dash'))
+            if dash and 'stroke' in st:
+                out.append('[' + ' '.join(f'{v:g}' for v in dash) + '] 0 d')
+            paint = 'f' if 'fill' in st and 'stroke' not in st else 'S'
+
+            if op == 'text':
+                x, y = it['p']
+                size = it.get('size') or st.get('size', 12)
+                s = it['s']
+                if it['anchor'] == 'middle':
+                    x -= text_width(s, size) / 2
+                elif it['anchor'] == 'end':
+                    x -= text_width(s, size)
+                # The page CTM is flipped, so flip the text matrix back.
+                out.append(f'BT /F1 {size:g} Tf 1 0 0 -1 {_n(x)} {_n(y)} Tm ({_pdf_text(s)}) Tj ET')
+            elif op == 'line':
+                x1, y1, x2, y2 = it['p']
+                out.append(f'{_n(x1)} {_n(y1)} m {_n(x2)} {_n(y2)} l S')
+            elif op == 'rect':
+                x, y, w, h = it['p']
+                out.append(f'{_n(x)} {_n(y)} {_n(w)} {_n(h)} re {paint}')
+            elif op == 'circle':
+                cx, cy, r = it['p']
+                s, segs = _arc_cubics(cx, cy, r, 0, 360)
+                out.append(f'{_n(s[0])} {_n(s[1])} m')
+                out += [_pdf_cub(*g) for g in segs]
+                out.append(f'h {paint}')
+            elif op == 'poly':
+                pts = it['pts']
+                out.append(f'{_n(pts[0][0])} {_n(pts[0][1])} m')
+                out += [f'{_n(x)} {_n(y)} l' for x, y in pts[1:]]
+                out.append(('h ' if it['closed'] else '') + paint)
+            elif op == 'arc':
+                cx, cy, r, a0, a1 = it['p']
+                s, segs = _arc_cubics(cx, cy, r, a0, a1)
+                out.append(f'{_n(s[0])} {_n(s[1])} m')
+                out += [_pdf_cub(*g) for g in segs]
+                out.append(paint)
+            elif op == 'quad':
+                x0, y0, cx, cy, x1, y1 = it['p']
+                # Quadratic to cubic: controls at 1/3 and 2/3 toward the apex.
+                c1 = (x0 + 2 / 3 * (cx - x0), y0 + 2 / 3 * (cy - y0))
+                c2 = (x1 + 2 / 3 * (cx - x1), y1 + 2 / 3 * (cy - y1))
+                out.append(f'{_n(x0)} {_n(y0)} m')
+                out.append(_pdf_cub(c1, c2, (x1, y1)))
+                out.append(paint)
+            elif op == 'shape':
+                started = False
+                for part in it['parts']:
+                    if part[0] in ('m', 'l'):
+                        out.append(f'{_n(part[1])} {_n(part[2])} {"m" if not started else "l"}')
+                        started = True
+                    else:
+                        _, cx, cy, r, a0, a1 = part
+                        s, segs = _arc_cubics(cx, cy, r, a0, a1)
+                        out.append(f'{_n(s[0])} {_n(s[1])} {"m" if not started else "l"}')
+                        started = True
+                        out += [_pdf_cub(*g) for g in segs]
+                out.append(('h ' if it['closed'] else '') + paint)
+            out.append('Q')
+        out.append('Q')
+
+        stream = zlib.compress('\n'.join(out).encode('latin-1'))
+        objs = [
+            b'<</Type/Catalog/Pages 2 0 R>>',
+            b'<</Type/Pages/Kids[3 0 R]/Count 1>>',
+            None,  # page, needs the resource dict below
+            None,  # contents
+            b'<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>',
+        ]
+        gs_objs = {name: 6 + i for i, (a, name) in enumerate(gs_names.items())}
+        for a, name in gs_names.items():
+            objs.append(f'<</Type/ExtGState/ca {a:g}/CA {a:g}>>'.encode('latin-1'))
+        ext = ''.join(f'/{n} {gs_objs[n]} 0 R' for n in gs_names.values())
+        objs[2] = (
+            f'<</Type/Page/Parent 2 0 R/MediaBox[0 0 {self.w} {self.h}]'
+            f'/Resources<</Font<</F1 5 0 R>>/ExtGState<<{ext}>>>>/Contents 4 0 R>>'
+        ).encode('latin-1')
+        objs[3] = b'<</Length %d/Filter/FlateDecode>>stream\n' % len(stream) + stream + b'\nendstream'
+
+        buf = bytearray(b'%PDF-1.4\n%\xe2\xe3\xcf\xd3\n')
+        offsets = []
+        for i, o in enumerate(objs, start=1):
+            offsets.append(len(buf))
+            buf += b'%d 0 obj\n' % i + o + b'\nendobj\n'
+        xref = len(buf)
+        buf += b'xref\n0 %d\n' % (len(objs) + 1) + b'0000000000 65535 f \n'
+        for off in offsets:
+            buf += b'%010d 00000 n \n' % off
+        buf += b'trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, xref)
+        return bytes(buf)
+
+    # -- output -------------------------------------------------------------
+    def save(self, directory: str, name: str, fmt: str = 'svg') -> list[str]:
         os.makedirs(directory, exist_ok=True)
-        p = os.path.join(directory, f'{name}.svg')
-        with open(p, 'w') as f:
-            f.write(self.svg())
-        return p
+        written = []
+        for f in (['svg', 'pdf'] if fmt == 'both' else [fmt]):
+            p = os.path.join(directory, f'{name}.{f}')
+            if f == 'svg':
+                with open(p, 'w') as fh:
+                    fh.write(self.svg())
+            else:
+                with open(p, 'wb') as fh:
+                    fh.write(self.pdf())
+            written.append(p)
+        return written
+
+
+def _pdf_cub(c1, c2, e) -> str:
+    return f'{_n(c1[0])} {_n(c1[1])} {_n(c2[0])} {_n(c2[1])} {_n(e[0])} {_n(e[1])} c'
+
+
+def _pdf_text(s: str) -> str:
+    """Escape for a PDF literal string, transliterating what WinAnsi lacks."""
+    s = ''.join(TRANSLIT.get(ch, ch) for ch in s)
+    s = s.encode('cp1252', errors='replace').decode('cp1252')
+    return s.replace('\\', r'\\').replace('(', r'\(').replace(')', r'\)')
 
 
 def axes(fig: Fig, x0, y0, x1, y1, cls='s-ink', w=1.2):

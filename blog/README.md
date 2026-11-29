@@ -8,18 +8,40 @@ Python 3 standard library only — no third-party packages.
 ## Generating
 
 ```sh
-python3 blog/figures/schematic.py      # 7 conceptual diagrams, no inputs needed
-python3 blog/figures/from_solver.py    # 4 figures from solver output, see below
+python3 blog/figures/schematic.py                   # 7 conceptual diagrams, no inputs
+python3 blog/figures/from_solver.py                 # 5 figures from solver output
+python3 blog/figures/schematic.py --format pdf      # PDFs instead
+python3 blog/figures/from_solver.py --format both   # both at once
 ```
 
-Both write `blog/figures/*.svg` (git-ignored), so relative paths like
+Output lands in `blog/figures/` (git-ignored), so relative paths like
 `figures/co-edge.svg` resolve from the markdown as it stands. Options:
 
 | Flag | Meaning |
 |---|---|
+| `--format svg\|pdf\|both` | `svg` (default) for the web, `pdf` for LaTeX or for just looking at them |
 | `--out DIR` | write somewhere else, e.g. straight into a site's asset tree |
 | `--theme auto\|light\|dark` | `auto` (default) carries both palettes and follows `prefers-color-scheme`; the others pin one |
 | `--only NAME` | one figure; repeatable. `--help` lists the names |
+
+### SVG or PDF
+
+Both come from the same drawing code, so they are the same figure; pick by
+destination.
+
+* **SVG** for a web page. It follows the reader's light/dark setting, and it is
+  the only one of the two a browser will inline in an `<img>`.
+* **PDF** for LaTeX (`\includegraphics{co-edge}`) or for opening in a viewer.
+  A PDF has no media queries, so it is single-theme: `--theme auto` writes the
+  light palette there, and `--theme dark` writes a dark one. PDFs are also much
+  smaller — the wind field is 29 KB as a PDF against 291 KB as an SVG.
+
+The PDF is written directly by `svgkit`, not converted, so nothing outside the
+standard library is needed. Text uses the base-14 Courier face, whose advance
+width matches the monospace stack the SVG asks for, so labels land in the same
+places in both. Keep label text ASCII: `svgkit` transliterates what WinAnsi
+cannot encode rather than dropping it, but the result is uglier than writing
+`eps` yourself.
 
 The figures that read solver output need two exports first, about ten seconds
 together from the repo root:
@@ -70,7 +92,11 @@ the parameters and results printed into each SVG so captions stay in sync.
 * **Each file carries its own palette.** An `<img>`-embedded SVG gets no CSS
   from the page, so `svgkit` writes a `<style>` block with both palettes and a
   `prefers-color-scheme` override. That is why these files have a style block
-  when inline diagrams normally should not.
+  when inline diagrams normally should not. `STYLES` in `svgkit` is the single
+  source of truth both backends read, so a class cannot mean two things.
+* **Check label geometry after editing.** Text is laid out by hand, so a longer
+  label can run off the canvas without anything failing. `text_width` is exact
+  for this font, so a few lines over `fig.items` will tell you.
 * **Captions should quote the figure, not the paper.** Numbers drawn into the
   solver figures come from the run that produced them; re-running changes them.
 
