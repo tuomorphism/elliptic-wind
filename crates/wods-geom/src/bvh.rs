@@ -182,32 +182,4 @@ impl Bvh {
         }
         best
     }
-
-    /// Call `f` for every item whose box meets the closed disc `B(p, r)`, in a
-    /// fixed order (depth-first, left before right).
-    #[inline]
-    pub fn for_each_in_disc(&self, p: Vec2, r: f64, mut f: impl FnMut(u32)) {
-        if self.is_empty() {
-            return;
-        }
-        let r2 = r * r;
-        let mut stack = [0u32; STACK];
-        let mut sp = 1;
-        while sp > 0 {
-            sp -= 1;
-            let n = self.nodes[stack[sp] as usize];
-            if box_dist_sq(n.lo, n.hi, p) > r2 {
-                continue;
-            }
-            if n.count > 0 {
-                for &i in &self.items[n.start as usize..(n.start + n.count) as usize] {
-                    f(i);
-                }
-            } else {
-                stack[sp] = n.start + 1;
-                stack[sp + 1] = n.start;
-                sp += 2;
-            }
-        }
-    }
 }

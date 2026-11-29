@@ -1,13 +1,11 @@
 //! `wods` CLI.
 //!
-//! `wods viz` runs the verified slice (WoS / WoSt point estimators) on the
-//! analytic reference scenes and writes a JSON bundle for visual inspection:
-//! estimate vs exact fields, per-point standard errors, convergence sweeps and
-//! traced walks. No unverified stages (tiling, gradients) are involved.
+//! `wods viz` runs the point estimator (WoS / WoSt) on the analytic reference
+//! scenes and writes a JSON bundle: estimate vs exact fields, per-point
+//! standard errors, convergence sweeps and traced walks. `wods viz-tiled`
+//! runs the full decomposed solve and exports its panels and tabulated field.
 
-mod streamlines;
 mod tiled;
-mod urban;
 
 use std::{f64::consts::PI, fs, path::PathBuf, time::Instant};
 
@@ -16,7 +14,7 @@ use clap::{Parser, Subcommand};
 use rayon::prelude::*;
 use serde::Serialize;
 use wods_geom::{Boundary, Polygon, Vec2};
-use wods_mc::{estimate_point, walk_observed, walk_rng, Problem, ScalarField, StreamKey, WalkConfig};
+use wods_mc::{Problem, ScalarField, StreamKey, WalkConfig, estimate_point, walk_observed, walk_rng};
 
 #[derive(Parser)]
 #[command(name = "wods", about = "Walk on Decomposed Subdomains solver")]
@@ -51,65 +49,11 @@ enum Cmd {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Tiled potential-flow solve around building footprints (uniform wind).
-    Urban {
-        path: PathBuf,
-        /// Tile edge length (m).
-        #[arg(long, default_value_t = 100.0)]
-        tile: f64,
-        /// Interface node spacing (m).
-        #[arg(long, default_value_t = 5.0)]
-        spacing: f64,
-        /// Margin around the footprints (m).
-        #[arg(long, default_value_t = 60.0)]
-        margin: f64,
-        /// Walks per replicate per node (8 replicates).
-        #[arg(long, default_value_t = 32)]
-        samples: u64,
-        /// Wind direction, degrees clockwise from north it blows *towards* (90 = eastward).
-        #[arg(long, default_value_t = 90.0)]
-        heading: f64,
-        #[arg(long, default_value_t = 1)]
-        seed: u64,
-        /// Write a JSON bundle (footprints, layout, velocity grid) here.
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Velocity grid spacing for `--out` (m).
-        #[arg(long, default_value_t = 10.0)]
-        grid: f64,
-        /// Antithetic pairs per velocity point for `--out`.
-        #[arg(long, default_value_t = 128)]
-        pairs: u64,
-        /// Solve the full potential φ instead of the disturbance ψ = φ − U·x.
-        #[arg(long)]
-        direct: bool,
-        /// Keep only buildings entirely inside this window, local metres
-        /// `x0,y0,x1,y1` (see `wods footprints` for the local origin).
-        #[arg(long, value_delimiter = ',')]
-        window: Option<Vec<f64>>,
-    },
-    /// RK4 streamlines and flow checks on a field exported by `urban --out`.
-    Streamlines {
-        input: PathBuf,
-        #[arg(long, default_value = "out/streamlines.json")]
-        out: PathBuf,
-        /// Spacing of upwind-edge seeds (m).
-        #[arg(long, default_value_t = 12.0)]
-        seed_spacing: f64,
-        /// Spacing of the street seed lattice (m).
-        #[arg(long, default_value_t = 60.0)]
-        lattice: f64,
-        /// RK4 arc-length step (m).
-        #[arg(long, default_value_t = 1.0)]
-        step: f64,
-    },
-    /// Export a tiled WoDS solve: layout, interface nodes, local walks, tiled field.
+    /// Export a tiled WoDS solve: panels, local walks and the tabulated field.
     VizTiled {
         #[arg(long, default_value = "out/tiled.json")]
         out: PathBuf,
-        #[arg(long, default_value_t = 61)]
-        grid: usize,
-        /// Walks per field point (in its tile).
+        /// Walks per collocation point (the paper's S_pp).
         #[arg(long, default_value_t = 512)]
         samples: u64,
         #[arg(long, default_value_t = 1)]
@@ -192,7 +136,6 @@ struct SceneDef<'a> {
     dirichlet: Vec<Polygon>,
     neumann: Vec<Polygon>,
     exact: ScalarField<'a>,
-    source: Option<ScalarField<'a>>,
     conv_point: Vec2,
     trace_start: Vec2,
 }
@@ -202,10 +145,7 @@ fn run_scene(def: SceneDef<'_>, grid: usize, samples: u64, seed: u64, tile_id: u
     let dl: Vec<_> = def.dirichlet.iter().map(|p| p.as_polyline().clone()).collect();
     let nl: Vec<_> = def.neumann.iter().map(|p| p.as_polyline().clone()).collect();
     let boundary = Boundary::new(&dl, &nl)?;
-    let mut problem = Problem::new(&boundary, def.exact)?;
-    if let Some(f) = def.source {
-        problem = problem.with_source(f);
-    }
+    let problem = Problem::new(&boundary, def.exact)?;
     let cfg = WalkConfig::for_scale(boundary.scale());
     let (lo, hi) = boundary.bounds();
     let cell = (hi - lo) / grid as f64;
@@ -287,8 +227,6 @@ fn main() -> Result<()> {
             const A: f64 = 0.5;
             let phi = |p: Vec2| p.x * (1.0 + A * A / p.length_squared());
             let harm = |p: Vec2| p.x * p.x - p.y * p.y + 0.5 * p.x * p.y + (-PI * p.x).exp() * (PI * p.y).cos();
-            let bump = |p: Vec2| (PI * p.x).sin() * (PI * p.y).sin();
-            let bump_f = move |p: Vec2| 2.0 * PI * PI * bump(p);
             let unit = || Polygon::rectangle(Vec2::ZERO, Vec2::ONE);
 
             let defs = vec![
@@ -299,7 +237,6 @@ fn main() -> Result<()> {
                     dirichlet: vec![Polygon::rectangle(Vec2::splat(-2.0), Vec2::splat(2.0))?],
                     neumann: vec![Polygon::regular(Vec2::ZERO, A, 128)?],
                     exact: &phi,
-                    source: None,
                     conv_point: Vec2::new(-0.6, 0.2),
                     trace_start: Vec2::new(-0.75, 0.35),
                 },
@@ -310,18 +247,6 @@ fn main() -> Result<()> {
                     dirichlet: vec![unit()?],
                     neumann: vec![],
                     exact: &harm,
-                    source: None,
-                    conv_point: Vec2::new(0.3, 0.6),
-                    trace_start: Vec2::new(0.35, 0.55),
-                },
-                SceneDef {
-                    id: "poisson",
-                    title: "Poisson on the unit square (WoS + source)",
-                    equation: "−Δu = 2π² sin(πx) sin(πy), u = 0 on the boundary",
-                    dirichlet: vec![unit()?],
-                    neumann: vec![],
-                    exact: &bump,
-                    source: Some(&bump_f),
                     conv_point: Vec2::new(0.3, 0.6),
                     trace_start: Vec2::new(0.35, 0.55),
                 },
@@ -358,16 +283,33 @@ fn main() -> Result<()> {
                 lo = lo.min(a);
                 hi = hi.max(b);
             }
-            let min_edge = p.obstacles.iter().flat_map(|o| o.segments().map(|s| s.length()).collect::<Vec<_>>()).fold(f64::INFINITY, f64::min);
+            let min_edge =
+                p.obstacles.iter().flat_map(|o| o.segments().map(|s| s.length()).collect::<Vec<_>>()).fold(f64::INFINITY, f64::min);
             let area: f64 = p.obstacles.iter().map(|o| o.signed_area()).sum();
             eprintln!(
                 "{} footprints ({} holes) -> {} obstacles, {} vertices, {} courtyards filled, {} pieces < {} m² dropped ({:.3} m² total)",
-                p.input_footprints, p.input_holes, p.obstacles.len(), verts, p.holes_filled, p.dropped_small, cfg.min_area, p.dropped_area
+                p.input_footprints,
+                p.input_holes,
+                p.obstacles.len(),
+                verts,
+                p.holes_filled,
+                p.dropped_small,
+                cfg.min_area,
+                p.dropped_area
             );
-            eprintln!("footprint area {:.0} m² (union of inputs {:.0} m², {:+.1} m² closed)", area, p.input_area, area - p.input_area);
-            eprintln!("origin ({:.3}, {:.3}); local extent ({:.1}, {:.1})..({:.1}, {:.1}) m; shortest edge {:.3} m", p.origin.x, p.origin.y, lo.x, lo.y, hi.x, hi.y, min_edge);
+            eprintln!(
+                "footprint area {:.0} m² (union of inputs {:.0} m², {:+.1} m² closed)",
+                area,
+                p.input_area,
+                area - p.input_area
+            );
+            eprintln!(
+                "origin ({:.3}, {:.3}); local extent ({:.1}, {:.1})..({:.1}, {:.1}) m; shortest edge {:.3} m",
+                p.origin.x, p.origin.y, lo.x, lo.y, hi.x, hi.y, min_edge
+            );
             if let Some(out) = out {
-                let polys: Vec<Vec<[f64; 2]>> = p.obstacles.iter().map(|o| o.vertices().iter().map(|v| [v.x, v.y]).collect()).collect();
+                let polys: Vec<Vec<[f64; 2]>> =
+                    p.obstacles.iter().map(|o| o.vertices().iter().map(|v| [v.x, v.y]).collect()).collect();
                 let raw: Vec<Vec<[f64; 2]>> = data
                     .footprints
                     .iter()
@@ -378,16 +320,8 @@ fn main() -> Result<()> {
                 eprintln!("wrote {}", out.display());
             }
         }
-        Cmd::Urban { path, tile, spacing, margin, samples, heading, seed, out, grid, pairs, direct, window } => {
-            anyhow::ensure!(window.as_ref().is_none_or(|w| w.len() == 4), "--window takes x0,y0,x1,y1");
-            let window = window.map(|w| (Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])));
-            urban::run(&path, tile, spacing, margin, samples, heading, seed, !direct, window, out.as_deref().map(|o| (o, grid, pairs)))?;
-        }
-        Cmd::Streamlines { input, out, seed_spacing, lattice, step } => {
-            streamlines::run(&input, &out, seed_spacing, lattice, step)?;
-        }
-        Cmd::VizTiled { out, grid, samples, seed } => {
-            let scenes = tiled::export(grid, samples, seed)?;
+        Cmd::VizTiled { out, samples, seed } => {
+            let scenes = tiled::export(samples, seed)?;
             if let Some(dir) = out.parent() {
                 fs::create_dir_all(dir)?;
             }

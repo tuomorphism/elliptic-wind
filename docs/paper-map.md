@@ -8,118 +8,118 @@ Elliptic PDEs*, ACM Transactions on Graphics 45(4), Article 132, July 2026.
 The PDF is expected at `wods.pdf` in the repo root and is git-ignored; download
 it separately.
 
-This file answers two questions: where each part of the paper lives in this
-workspace, and where this workspace deliberately does something else. For the
-derivations behind both, see `docs/walkthrough/` (six PDFs); for the prior-art
-survey behind the extensions, `docs/research/novelty-review.md`.
+This workspace implements the method the paper describes, in the homogeneous
+case it treats (`Δu = 0`, prescribed values on the outer boundary, zero-flux
+walls), and nothing beyond it. This file says where each part of the paper
+lives, and lists the places where the implementation still differs.
 
 ## Glossary
 
-The code was written with its own names for some of the paper's objects. Nothing
-is renamed in code — the mapping is here instead.
+The code keeps its own names for two of the paper's objects.
 
 | The paper | This code | Note |
 |---|---|---|
-| subdomain Ω\_i | **tile** | `Layout`, always a square from a regular grid |
-| interface (artificial Dirichlet boundary) | **interface edge**, `GridEdge` | absorbing for walks inside a tile |
-| co-edge subdomain Ω̃\_e | **co-edge domain**, `DomainKind::CoEdge` | the two tiles sharing an edge |
-| — (not needed; see below) | **co-vertex domain**, `DomainKind::CoVertex` | the 2×2 tiles around a grid vertex |
-| panel Γ\_j (piecewise constant) | **span** + **nodes** | a span is the part of an interface inside Ω; nodes carry the unknowns |
-| collocation point z\_j | **node**, `Node`, `NodeRef` | node values are interpolated, not binned |
-| local solution operator H\_i | the tile walk in `TiledSolver::evaluate` | not tabulated; see departure 3 |
-| co-edge operator H̃\_k | a **row** of `P`, from `estimate_transition` | one row per node |
-| transition matrix `P`, blocks `Q`, `R` | `P` and `b` in `(I − P) u = b` | `b` folds in `R·g` and the affine offset |
-| B (panels per axis) | `LayoutConfig::node_spacing` | a length, not a count |
-| T (tiles per axis) | `Layout::nx`, `Layout::ny` | |
-| S\_pp (samples per point) | `samples_per_replicate × replicates` | |
+| subdomain Ω\_i | **tile** | always a rectangle from a regular grid |
+| interface (artificial Dirichlet boundary) | **interface edge**, `GridEdge` with `EdgeKind::Interface` | absorbing for walks inside a tile |
+| co-edge subdomain Ω̃\_e | **co-edge domain**, `DomainKind::CoEdge(e)` | the two tiles sharing edge `e` |
+| panel Γ\_j | **panel**, `Panel` | piecewise constant, `B` per edge |
+| collocation point z\_j | the panel's `centre` | |
+| local solution operator H\_i | `TiledSolver::interior_operator` | `B²` rows over `4B` outline panels |
+| co-edge operator H̃\_k | the rows tabulated in `TiledSolver::solve` | one row per panel on the shared edge |
+| transition matrix `P`, blocks `Q`, `R` | `P` and `b` in `(I − P) u = b` | `b` is `R·g`: the mass that landed on prescribed panels, times their values |
+| `B` (panels per axis) | `LayoutConfig::panels` | |
+| `T` (tiles per axis) | `LayoutConfig::nx`, `::ny` | |
+| `S_pp` (samples per point) | `SolverConfig::samples_per_panel` | |
+| `N = T × B` (effective resolution) | `tiles * panels` | the grid `interior_field` reports on |
 
 ## Section by section
 
 | Paper | What it says | Here |
 |---|---|---|
 | §3, Fig. 5 | Mixed Dirichlet–Neumann BVP; non-overlapping decomposition; tile boundaries split into physical and artificial parts | `Scene`, `Layout`, `EdgeKind` (`crates/wods-solver/src/layout.rs`) |
-| §4.1, Eq. 2–4 | The boundary integral equation; WoS from a disc, WoSt from a star | `crates/wods-mc/src/walk.rs`: `sample_direction`, `first_passage`, `walk`; walkthrough part 1 |
-| §4.1 | Star radius capped by the nearest silhouette point | `Boundary::silhouette_distance`, `Boundary::ray_neumann` (`crates/wods-geom/src/boundary.rs`) |
-| §4.2, Fig. 8 | A walk's exit point samples the Poisson kernel; bin exits into panels to tabulate the operator | `estimate_transition` (`crates/wods-mc/src/transition.rs`) + `DomainExitMap` (`layout.rs`) — interpolated, not binned |
-| §4.2, Fig. 7 | Neumann boundaries make the Poisson kernel rough, which bounds how well panels can represent it | observed, not measured here; gap G2 |
-| §5.1, Fig. 9 | Absorbing Markov chain; `(I − Q) u_T = R g`; fundamental matrix; `L = I − P` is the finite-difference Laplacian in 1D | `solve_system` (`crates/wods-solver/src/lib.rs`, sparse LU with a residual check) |
-| §5.2 | Co-edge cover: each interface lies in the interior of one co-edge domain | `DomainKind::CoEdge`, plus `CoVertex` (departure 5) |
-| §6.1, Fig. 10 | T×T tiles, B panels per axis, N = T·B; invalid panels masked | `LayoutConfig`, `build_spans` (departure 2) |
-| §6.2 | ε-shell rescaled per tile (ε/T) | **not done**: one ε per `Boundary`, scaled by that boundary's diagonal (`WalkConfig::for_scale`). Harmless at 20 m tiles in a 270 m box; wrong for very fine tilings. Walkthrough part 1 |
-| §6.3, Fig. 11 | The N = T×B trade-off between a large sparse system and large local operators | exposed as `--tile` and `--spacing` on `wods urban`; not benchmarked across the range |
-| §7 | Tabulation reuse under local geometry edits | `cache` module; `crates/wods-solver/tests/cache.rs` |
-| App. A | WoS/WoSt trajectories sample the Poisson kernel (martingale + optional stopping) | relied on, not re-proved; walkthrough part 1 |
-| App. E | Alternative to panel masking, keeping partially covered panels | the span construction is our version of this (departure 2) |
+| §4.1, Eq. 2–4 | The boundary integral equation; WoS from a disc, WoSt from a star; the kernel is the solid angle, so sampling is weight-free | `crates/wods-mc/src/walk.rs`: `sample_direction`, `first_passage` |
+| §4.1 | Star radius capped below the nearest silhouette point | `Boundary::silhouette_distance`, `Boundary::ray_neumann` (`crates/wods-geom/src/boundary.rs`) |
+| §4.2, Fig. 8 | A walk's exit point samples the Poisson kernel; **bin exits into panels** to tabulate the operator; rows are first-exit distributions | `estimate_transition` (`crates/wods-mc/src/transition.rs`) with `DomainExitMap` (`layout.rs`) |
+| §4.2, Fig. 7 | Neumann boundaries make the Poisson kernel rough, bounding how well piecewise-constant panels represent it | the bias this causes is real here too, and is the method's accuracy floor |
+| §5.1, Fig. 9 | Absorbing Markov chain; `(I − Q) u_T = R g`; fundamental matrix; `L = I − P` is the finite-difference Laplacian in 1D | `solve_system` (`crates/wods-solver/src/lib.rs`), sparse LU with a residual check |
+| §5.2 | Co-edge cover: each interface lies in the interior of one co-edge domain, so its panels have a well-defined exit distribution | `DomainKind::CoEdge`, `Layout::co_edge_domain`; test `unknown_panels_are_interior_to_their_co_edge_domain` |
+| §6.1, Fig. 10 | `T × T` tiles, `B` panels per axis, `4B` boundary and `B × B` interior collocation points, `N = T · B` | `LayoutConfig`, `Layout::interior_points` |
+| §6.2 | Invalid panels masked, stray hits remapped to the nearest valid panel, rows stochastic | `Layout::is_valid`, `DomainExitMap::map`; test `collocation_points_in_obstacles_are_masked` |
+| §6.2 | `ε` rescaled per tile (`ε/T`), without which small tiles absorb walks immediately | `SolverConfig::local_walk` |
+| §6.3, Fig. 11 | The `N = T × B` trade-off between a large sparse system and large local operators | exposed as `nx`/`ny` and `panels`; **not benchmarked across the range** |
+| §7, Fig. 3 | Local geometry edits re-tabulate only the affected operators | `cache` module; `crates/wods-solver/tests/cache.rs` |
+| App. A | WoS/WoSt trajectories sample the Poisson kernel (martingale + optional stopping); hit counting is unbiased for panel mass | relied on, not re-proved |
+| App. E | Alternative masking that keeps partially covered panels | **not implemented**; the simple masking of §6.2 is what runs |
 
-## Where this code departs from the paper
+## Where this still differs from the paper
 
-Five departures, each with its cost. The first two are accuracy trades, the
-third a cost trade, the last two fill gaps the paper's discretisation avoids.
+Four deviations, all recorded rather than hidden.
 
-1. **Cubic interface interpolation instead of piecewise-constant panels.**
-   `DomainExitMap::interpolate` uses Lagrange weights over the four nearest
-   nodes, so the local interpolation error is `O(s⁴)` instead of `O(s²)`.
-   *Cost:* the weights go negative between nodes, so rows of `P` are no longer
-   probability distributions. That forfeits the paper's Markov-chain reading,
-   the invertibility argument for `I − P`, and the error bound
-   `|e_i| ≤ (N·1)_i · max|τ|` — all of which need `P ≥ 0`. Measured: linear
-   interpolation showed a one-sided bias that cubic removed. Open as gap G2.
-   Walkthrough part 3; tests `exit_maps_reproduce_cubics`,
-   `exit_maps_reproduce_linear_functions`.
-2. **Spans instead of masked panels.** Where a wall crosses an interface, the
-   span ends at a node nudged `wall_offset` (1e-6 × diagonal) into the domain;
-   every piece of an interface longer than `2·wall_offset` is kept. The paper
-   masks panels whose collocation point falls inside an obstacle and remaps
-   hits to the nearest valid panel, which its App. E notes can drop panels near
-   fine features. Walkthrough part 3; test `spans_split_at_obstacle_walls`.
-3. **Per-query tile walks instead of a tabulated interior operator.** The paper
-   stores a `B²×4B` matrix per tile and evaluates by matrix–vector product.
-   Here, `TiledSolver::evaluate` runs walks in the query point's tile with the
-   solved node values interpolated on its outline. Cheaper, and needs no
-   interior grid; dearer for dense output on a fixed grid.
-4. **Co-vertex domains.** A grid vertex lies *on* the outline of every co-edge
-   domain touching it, so the first-exit identity cannot be applied to it from
-   there. Each interior vertex therefore gets the 2×2 tiles around it as its own
-   domain. The paper never needs this: its collocation points are panel centres,
-   which never land on a corner.
-5. **Replicate error bars.** Rows are split into `R` disjoint-stream
-   replicates and the spread of the single-replicate solutions becomes a
-   standard error. The paper reports RMSE against references instead. This is
-   classical sectioning, with its known caveat — see the crate docs on
-   `wods-solver` for what the bars do and do not cover.
+1. **Walks start at the panel centre, not at stratified points within the
+   panel.** The paper samples walk start points by stratified sampling inside
+   each panel (§6.2), so its rows average the exit distribution over the panel;
+   here every row is the exit distribution of the centre alone. That makes the
+   collocation bias first-order in the panel width rather than averaged out.
+   This is the most substantive remaining gap.
+2. **Rows are checked, not renormalised.** The paper renormalises each row of
+   `P` to sum to one, to absorb floating-point drift. Because exits are counted
+   and every walk lands in exactly one panel, rows here sum to one by
+   construction; `tabulated_rows_are_probability_distributions` asserts it to
+   `1e-12` instead.
+3. **Rectangular tilings are allowed.** The paper uses `T × T`; `nx × ny` works
+   here, and `ε` is divided by `max(nx, ny)`.
+4. **No benchmark suite.** The paper's convergence study across `T` and `B`
+   (Fig. 11, 13) and its comparisons against WoSt, FEM and FDM at matched
+   resolution are not reproduced. What exists is correctness testing against
+   closed-form solutions, not a performance claim.
 
-## Extensions beyond the paper
+## What is verified
 
-The paper restricts itself to `f = 0` and `h = 0` and names the general case as
-future work. These are ours, and the novelty review assesses each one against
-prior art.
+All in `crates/*/tests/`, run with `cargo test --workspace`.
 
-| Extension | Where | Status |
-|---|---|---|
-| **Source term `f`** (`-Δu = f`), sampled from the disc's Green's function with `ρ = r√(U₁U₂)` and weight `r²/4` | `walk.rs` `first_passage`; `estimate_point` | derived and tested (`wos_poisson_unit_square`, `poisson_matches_exact`); walkthrough part 2 |
-| **Wall flux `h`** (`∂u/∂n = h`), the `∫ G_B h` term on visible walls | `walk.rs`; `FluxField` | derived; tested (`channel_with_wall_flux`); **finding F1 open** — the visibility test is missing, see below |
-| **Affine local operators**, i.e. the offset that `f` and `h` add to each interface row | `b` in `estimate_transition` / `solve_system` | the research contribution the planned short paper is built on |
-| **Disturbance split** `φ = U·x + ψ`, needing `h = -U·n` | `crates/wods-cli/src/urban.rs` (default; `--direct` solves `φ`) | σ lower by 2.2–4× on measured scenes; walkthrough part 6; test `tiled_disturbance_cylinder` |
-| **Gradient estimator** `∇u`, from differentiating the disc representation, with antithetic pairs | `crates/wods-mc/src/gradient.rs` `estimate_gradient` | derived and tested (`harmonic_gradient_on_square`, `cylinder_velocity`); walkthrough part 5 |
-| **Mirror balls**: Schwarz reflection in a straight wall, to keep the gradient ball large near walls | `gradient.rs` `mirror_ball_at` | 4–14× in a channel, ~1.6× on real footprints; test `mirror_ball_near_a_straight_wall` |
-| **Streamlines and flow diagnostics** (RK4, divergence, vorticity) | `crates/wods-wind` | entirely ours |
+| Property | Test |
+|---|---|
+| WoS on the unit square, WoSt past a cylinder, against closed forms | `wos_laplace_unit_square`, `wost_flow_past_cylinder` |
+| Monte Carlo error falls like `1/√S` | `error_shrinks_like_one_over_sqrt_n` |
+| Bitwise reproducibility across thread counts | `bitwise_deterministic_across_thread_counts` |
+| Silhouette rules: convex corners, ambiguous sides, walls at any distance | `crates/wods-geom/src/boundary.rs` unit tests |
+| Every tabulated row is a probability distribution (`P ≥ 0`, sums to 1) | `tabulated_rows_are_probability_distributions` |
+| Decomposed solve against the exact solution, square and cylinder | `laplace_matches_exact`, `cylinder_matches_exact_and_untiled` |
+| Decomposed solve against untiled Walk on Stars on the same geometry | `cylinder_matches_exact_and_untiled` |
+| Panels inside or near obstacles are masked; valid ones are not | `collocation_points_in_obstacles_are_masked` |
+| Exits bin to the containing panel, and remap off masked ones | `exit_map_bins_to_the_containing_panel` |
+| Error falls with the sample count | `error_shrinks_with_samples` |
+| Edits recompute exactly the affected domains, bit-identically | `crates/wods-solver/tests/cache.rs` (7 tests) |
 
-## Known gaps
+Measured, at 512 walks per panel: panel RMSE `1.1e-2` on the unit square
+(`T = 3`, `B = 8`) and `2.4e-2` on the cylinder (`T = 4`, `B = 8`), against
+potentials of order 1 and 2.5 respectively.
 
-Carried here so the mapping is honest; `docs/status.md` tracks them as work items.
+## Open gaps
 
-* **F1 — wall-flux visibility.** A flux sample `z` must be visible from `x`; it
-  currently is not checked, so hidden back faces contribute with the wrong sign.
-  Affects every scene with `h ≠ 0` and thin geometry, which includes the
-  published Helsinki fields. `crates/wods-mc/src/walk.rs`; evidence in
-  `crates/wods-mc/examples/flux_visibility.rs`.
-* **G1 — minimum star radius.** The `r_min` clamp (1e-4 × diagonal) can admit a
-  silhouette point, which is exactly the biased case. Measured once on a thin
-  slab and found within noise; never measured on the Helsinki footprints, whose
-  edges are short (median 4 m).
-* **G2 — no invertibility proof for cubic `P`** (departure 1). Every system so
-  far has solved with residual below 1e-9.
-* **G3 — no independent reference for the urban scenes.** All current checks are
-  internal (divergence, vorticity, wall-normal fraction, direct-vs-disturbance
-  agreement). A panel/BEM or FEM solve of the three-building scene would give a
-  real error figure.
+* **Stratified start sampling** (deviation 1) is the first thing to fix if
+  accuracy matters.
+* **The discretisation bias has not been isolated.** At practical sample counts
+  the error is Monte Carlo noise, not panel bias: on a linear solution the
+  panel RMSE stays near `4e-3` from `B = 2` to `B = 16` at 16k walks per
+  panel, which is exactly the noise floor `σ/√S`. So the panel bias is *below*
+  `4e-3` there, but its size and its scaling in `B` remain unmeasured.
+  `error_shrinks_with_samples` records what is actually known.
+* **The minimum star radius** (`WalkConfig::min_star_radius`, `1e-4 ×` the
+  domain diagonal) can admit a silhouette point into the star, which is a
+  biased configuration. It exists so walks do not stall at concave corners.
+  Its bias has never been measured in isolation.
+* **No independent reference beyond closed forms.** There is no FEM, FDM or
+  boundary-element comparison, so nothing here supports a claim about relative
+  accuracy or speed.
+* **2D only**, as in the paper's experiments.
+
+## Not in this repo
+
+The `extensions` branch carries earlier work that went beyond the paper: source
+terms `f ≠ 0`, non-zero Neumann flux `h`, affine local operators, the
+disturbance split `φ = U·x + ψ`, a gradient estimator with mirror balls,
+replicate error bars, cubic interface interpolation, RK4 streamlines, and the
+Helsinki urban pipeline with its interactive pages. `docs/walkthrough/` derives
+several of those; see its README for which parts describe code that is only on
+that branch.

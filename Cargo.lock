@@ -1631,7 +1631,6 @@ dependencies = [
  "wods-geom",
  "wods-mc",
  "wods-solver",
- "wods-wind",
 ]
 
 [[package]]
@@ -1667,15 +1666,6 @@ dependencies = [
  "thiserror 2.0.21",
  "wods-geom",
  "wods-mc",
-]
-
-[[package]]
-name = "wods-wind"
-version = "0.1.0"
-dependencies = [
- "serde",
- "thiserror 2.0.21",
- "wods-geom",
 ]
 
 [[package]]

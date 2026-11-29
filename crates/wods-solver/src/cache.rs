@@ -1,20 +1,20 @@
 //! Cached local operators (SPEC §2.4).
 //!
-//! A [`DomainOperator`] holds the transition rows of every node whose equation
-//! comes from one local domain, in that domain's *local* unknown indexing. It is
+//! A [`DomainOperator`] holds one tabulated transition row per collocation
+//! point of a local domain, in that domain's *local* panel indexing. It is
 //! stored under the domain's **signature**, a stable 64-bit hash of everything
 //! the rows depend on:
 //!
-//! * domain kind, tile block and its coordinates;
+//! * domain kind, tile block and its coordinates, and the panel count `B`;
 //! * the obstacles whose bounding box touches the block (in canonical order,
 //!   by polygon hash, so scene order does not matter);
-//! * every node on the block's boundary edges (position, and value if known);
-//! * the start nodes of the rows;
-//! * solver settings: walk config, samples, replicates, run seed, layout
-//!   parameters, and the caller's `data_version` for `g` and `f`.
+//! * every panel on the block's outline edges (kind, and value if prescribed);
+//! * the start points of the rows;
+//! * solver settings: walk config, walks per panel, run seed, layout
+//!   parameters, and the caller's `data_version` for `g`.
 //!
 //! Random streams are keyed by the signature and the start position rather
-//! than by global node ids, so a domain whose signature is unchanged
+//! than by global panel ids, so a domain whose signature is unchanged
 //! reproduces its rows bit for bit however the rest of the scene changed.
 //! Editing one obstacle therefore recomputes exactly the domains whose block
 //! its old or new bounding box touches.
@@ -73,11 +73,11 @@ pub fn polygon_hash(p: &Polygon) -> u64 {
     h.finish()
 }
 
-/// Transition rows for the nodes served by one local domain.
+/// Tabulated rows of one local domain: its discrete solution operator.
 #[derive(Clone, Debug)]
 pub struct DomainOperator {
-    /// One entry per start node (in the domain's node order), one row per replicate.
-    pub rows: Vec<Vec<TransitionRow>>,
+    /// One row per start collocation point, in the domain's start order.
+    pub rows: Vec<TransitionRow>,
 }
 
 /// Store of local operators keyed by domain signature.

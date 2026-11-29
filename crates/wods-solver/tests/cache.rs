@@ -29,16 +29,15 @@ fn blocks() -> Vec<Polygon> {
 fn config() -> SolverConfig {
     let scale = (MAX - MIN).length();
     SolverConfig {
-        layout: LayoutConfig { nx: 4, ny: 4, node_spacing: 0.25, wall_offset: 1e-6 * scale },
+        layout: LayoutConfig { nx: 4, ny: 4, panels: 8 },
         walk: WalkConfig::for_scale(scale),
-        samples_per_replicate: 32,
-        replicates: 4,
+        samples_per_panel: 64,
         run_seed: 11,
     }
 }
 
 fn scene<'a>(obstacles: &'a [Polygon], g: &'a (dyn Fn(Vec2) -> f64 + Sync), version: u64) -> Scene<'a> {
-    Scene { min: MIN, max: MAX, obstacles, dirichlet: g, source: None, flux: None, data_version: version }
+    Scene { min: MIN, max: MAX, obstacles, dirichlet: g, data_version: version }
 }
 
 fn bits(v: &[f64]) -> Vec<u64> {
@@ -46,16 +45,15 @@ fn bits(v: &[f64]) -> Vec<u64> {
 }
 
 fn assert_same(a: &TiledSolver, b: &TiledSolver) {
-    assert_eq!(a.layout.nodes.len(), b.layout.nodes.len());
+    assert_eq!(a.layout.unknown_count(), b.layout.unknown_count());
     assert_eq!(bits(&a.solution.values), bits(&b.solution.values), "values differ from full rebuild");
-    assert_eq!(bits(&a.solution.std_error), bits(&b.solution.std_error), "std errors differ from full rebuild");
 }
 
 /// Domains whose tile block (closed) touches any of the given boxes.
 fn expected_recompute(s: &TiledSolver, boxes: &[(Vec2, Vec2)]) -> HashSet<DomainKind> {
     let l = &s.layout;
-    (0..l.nodes.len() as u32)
-        .map(|id| l.domain_kind_of(id))
+    (0..l.unknown_count() as u32)
+        .map(|id| DomainKind::CoEdge(l.unknown_edge(id)))
         .filter(|&k| {
             let [i0, i1, j0, j1] = l.block_of(k);
             let (lo, hi) = (l.vertex(i0, j0), l.vertex(i1, j1));
@@ -108,8 +106,9 @@ fn moving_a_building_within_its_tile() {
     edit_and_check(&before, &after, &[&before[1], &after[1]]);
 }
 
-/// Moving across an interface changes that edge's spans and renumbers nodes
-/// globally; untouched domains must still be reused bit for bit.
+/// Moving across an interface changes which panels of that edge are masked and
+/// renumbers unknowns globally; untouched domains must still be reused bit for
+/// bit, because streams are keyed by position, not by unknown id.
 #[test]
 fn moving_a_building_across_an_interface() {
     let before = blocks();
@@ -156,18 +155,27 @@ fn new_boundary_data_invalidates_everything() {
     assert_eq!(cache.len(), s.report.domains);
 }
 
+/// The tabulated interior field does not depend on how the tiles were visited
+/// or on what the cache happened to hold.
 #[test]
-fn evaluation_does_not_depend_on_query_order() {
+fn interior_field_is_independent_of_the_cache() {
     let g = |p: Vec2| p.x;
     let b = blocks();
-    let s = TiledSolver::solve(scene(&b, &g, 0), config()).unwrap();
-    let pts = [Vec2::new(0.5, 0.5), Vec2::new(3.1, 2.2), Vec2::new(7.0, 3.3), Vec2::new(4.2, 6.1)];
-    let fwd = s.evaluate(&pts, 256).unwrap();
-    let mut rev_pts = pts;
-    rev_pts.reverse();
-    let mut rev = s.evaluate(&rev_pts, 256).unwrap();
-    rev.reverse();
-    assert_eq!(fwd, rev);
-    let single = s.evaluate(&pts[2..3], 256).unwrap();
-    assert_eq!(single[0], fwd[2]);
+    let fresh = TiledSolver::solve(scene(&b, &g, 0), config()).unwrap();
+    let mut cache = OperatorCache::new();
+    TiledSolver::solve_cached(scene(&b, &g, 0), config(), &mut cache).unwrap();
+    let warm = TiledSolver::solve_cached(scene(&b, &g, 0), config(), &mut cache).unwrap();
+    assert!(warm.report.computed.is_empty());
+    let a = fresh.interior_field().unwrap();
+    let c = warm.interior_field().unwrap();
+    assert_eq!(a.len(), c.len());
+    for (x, y) in a.iter().zip(&c) {
+        assert_eq!(x.tile, y.tile);
+        assert_eq!(
+            x.values.iter().map(|v| v.map(f64::to_bits)).collect::<Vec<_>>(),
+            y.values.iter().map(|v| v.map(f64::to_bits)).collect::<Vec<_>>(),
+            "tile {:?} field differs",
+            x.tile
+        );
+    }
 }

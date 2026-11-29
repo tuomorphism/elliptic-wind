@@ -19,12 +19,7 @@ pub struct WalkConfig {
 impl WalkConfig {
     /// Defaults scaled to a characteristic domain length (e.g. [`Boundary::scale`]).
     pub fn for_scale(scale: f64) -> Self {
-        Self {
-            epsilon: 1e-4 * scale,
-            min_star_radius: 1e-4 * scale,
-            max_steps: 10_000,
-            silhouette_tol: 1e-9 * scale,
-        }
+        Self { epsilon: 1e-4 * scale, min_star_radius: 1e-4 * scale, max_steps: 10_000, silhouette_tol: 1e-9 * scale }
     }
 
     pub fn validate(&self) -> Result<(), McError> {
@@ -47,29 +42,12 @@ impl WalkConfig {
 
 pub type ScalarField<'a> = &'a (dyn Fn(Vec2) -> f64 + Sync);
 
-/// Wall flux `h(z, n) = ∂u/∂n` at wall point `z`, given the outward normal `n`
-/// of the flow domain there (pointing into the obstacle).
-pub type FluxField<'a> = &'a (dyn Fn(Vec2, Vec2) -> f64 + Sync);
-
-/// Interior data of a walk: source `f` (`-Δu = f`) and wall flux `h`.
-#[derive(Clone, Copy, Default)]
-pub struct WalkData<'a> {
-    pub source: Option<ScalarField<'a>>,
-    pub flux: Option<FluxField<'a>>,
-}
-
-/// Boundary geometry plus data: `g` on `Γ_D`, optional source `f` (`-Δu = f`)
-/// and optional wall flux `h = ∂u/∂n` on `Γ_N` (zero if absent).
-///
-/// Flux orientation: `n` is the left normal of each reflecting segment, which
-/// must therefore point out of the flow domain (domain on the right of every
-/// wall, i.e. counter-clockwise obstacle polygons).
+/// Boundary geometry plus its Dirichlet data `g` on `Γ_D`. Reflecting walls
+/// carry zero flux (`h = 0`), which is the case the paper treats.
 #[derive(Clone, Copy)]
 pub struct Problem<'a> {
     boundary: &'a Boundary,
     dirichlet: ScalarField<'a>,
-    source: Option<ScalarField<'a>>,
-    flux: Option<FluxField<'a>>,
 }
 
 impl<'a> Problem<'a> {
@@ -77,21 +55,7 @@ impl<'a> Problem<'a> {
         if !boundary.has_dirichlet() {
             return Err(McError::NoDirichlet);
         }
-        Ok(Self { boundary, dirichlet, source: None, flux: None })
-    }
-
-    pub fn with_source(mut self, source: ScalarField<'a>) -> Self {
-        self.source = Some(source);
-        self
-    }
-
-    pub fn with_flux(mut self, flux: FluxField<'a>) -> Self {
-        self.flux = Some(flux);
-        self
-    }
-
-    pub fn data(&self) -> WalkData<'a> {
-        WalkData { source: self.source, flux: self.flux }
+        Ok(Self { boundary, dirichlet })
     }
 
     pub fn boundary(&self) -> &'a Boundary {
@@ -100,14 +64,6 @@ impl<'a> Problem<'a> {
 
     pub fn dirichlet(&self) -> ScalarField<'a> {
         self.dirichlet
-    }
-
-    pub fn source(&self) -> Option<ScalarField<'a>> {
-        self.source
-    }
-
-    pub fn flux(&self) -> Option<FluxField<'a>> {
-        self.flux
     }
 }
 
@@ -152,9 +108,6 @@ pub struct Exit {
     pub segment: usize,
     /// Final walker position (within `ε` of `point` unless truncated).
     pub position: Vec2,
-    /// Accumulated interior contributions: source `Σ (r²/4) f(y)` and wall
-    /// flux `Σ (1/α) L G_B h`.
-    pub source: f64,
     pub steps: u32,
     /// `false` if the walk hit `max_steps`.
     pub terminated: bool,
@@ -169,7 +122,6 @@ pub struct Exit {
 /// Precondition (unchecked): `x0` lies in the domain, not inside an obstacle.
 pub fn first_passage<R: Rng + ?Sized>(
     boundary: &Boundary,
-    data: WalkData<'_>,
     cfg: &WalkConfig,
     x0: Vec2,
     rng: &mut R,
@@ -179,17 +131,16 @@ pub fn first_passage<R: Rng + ?Sized>(
     let mut x = x0;
     // (inward normal, segment) if the walker currently sits on Γ_N.
     let mut wall: Option<(Vec2, usize)> = None;
-    let mut source_acc = 0.0;
     let closest = |x| b.closest_dirichlet(x).expect("walkable domain must have an absorbing boundary");
-    let exit = |x, steps, terminated, source| {
+    let exit = |x, steps, terminated| {
         let cd = closest(x);
-        Exit { point: cd.point, segment: cd.segment, position: x, source, steps, terminated }
+        Exit { point: cd.point, segment: cd.segment, position: x, steps, terminated }
     };
 
     for step in 0..cfg.max_steps {
         let cd = closest(x);
         if cd.distance < cfg.epsilon {
-            return Exit { point: cd.point, segment: cd.segment, position: x, source: source_acc, steps: step, terminated: true };
+            return Exit { point: cd.point, segment: cd.segment, position: x, steps: step, terminated: true };
         }
         let r = if b.neumann_segments().is_empty() {
             cd.distance
@@ -201,27 +152,6 @@ pub fn first_passage<R: Rng + ?Sized>(
         // Rays skip only the wall the walker stands on; every other hit
         // counts however close (see `Boundary::ray_neumann`).
         let (normal, skip) = (wall.map(|w| w.0), wall.map(|w| w.1));
-
-        if let Some(f) = data.source {
-            let w = sample_direction(rng, normal);
-            let rho = r * (rng.random::<f64>() * rng.random::<f64>()).sqrt();
-            if b.ray_neumann(x, w, rho, skip).is_none() {
-                source_acc += 0.25 * r * r * f(x + rho * w);
-            }
-        }
-
-        // Wall flux: one length-uniform point z on the walls inside the star,
-        // weight (1/α) L G_B(x, z) h(z) with α = 1/2 on a wall, 1 inside.
-        if let Some(h) = data.flux
-            && let Some(z) = b.sample_neumann_in_disc(x, r, rng.random::<f64>())
-        {
-            let d = (z.point - x).length();
-            if d > 0.0 {
-                let green = (r / d).ln() / std::f64::consts::TAU;
-                let inv_alpha = if wall.is_some() { 2.0 } else { 1.0 };
-                source_acc += inv_alpha * z.total_length * green * h(z.point, z.normal);
-            }
-        }
 
         let v = sample_direction(rng, normal);
         match b.ray_neumann(x, v, r, skip) {
@@ -235,7 +165,7 @@ pub fn first_passage<R: Rng + ?Sized>(
             }
         }
     }
-    exit(x, cfg.max_steps, false, source_acc)
+    exit(x, cfg.max_steps, false)
 }
 
 /// One Walk on Stars sample of `u(x0)`. Precondition: `x0` lies in `Ω`
@@ -255,7 +185,7 @@ pub fn walk_observed<R: Rng + ?Sized>(
     on_step: impl FnMut(StepInfo),
     mut on_exit: impl FnMut(Vec2),
 ) -> WalkSample {
-    let e = first_passage(problem.boundary, problem.data(), cfg, x0, rng, on_step);
+    let e = first_passage(problem.boundary, cfg, x0, rng, on_step);
     on_exit(e.position);
-    WalkSample { value: e.source + (problem.dirichlet)(e.point), steps: e.steps, terminated: e.terminated }
+    WalkSample { value: (problem.dirichlet)(e.point), steps: e.steps, terminated: e.terminated }
 }

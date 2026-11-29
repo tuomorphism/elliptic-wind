@@ -91,9 +91,7 @@ impl Boundary {
             }
         }
         let first = d.first().or(n.first()).unwrap().a;
-        let bounds = d.iter().chain(&n).fold((first, first), |(lo, hi), s| {
-            (lo.min(s.a).min(s.b), hi.max(s.a).max(s.b))
-        });
+        let bounds = d.iter().chain(&n).fold((first, first), |(lo, hi), s| (lo.min(s.a).min(s.b), hi.max(s.a).max(s.b)));
         let seg_boxes: Vec<_> = n.iter().map(|s| (s.a.min(s.b), s.a.max(s.b))).collect();
         let pt_boxes: Vec<_> = candidates.iter().map(|c| (c.p, c.p)).collect();
         let neumann_bvh = Bvh::new(&seg_boxes);
@@ -167,110 +165,6 @@ impl Boundary {
 /// Parameter interval `[s0, s1] ⊂ [0, 1]` of `seg` inside the closed disc
 /// `B(x, r)`, if non-empty.
 #[inline]
-fn clip_to_disc(seg: &Segment, x: Vec2, r: f64) -> Option<(f64, f64)> {
-    let d = seg.direction();
-    let f = seg.a - x;
-    let a = d.length_squared();
-    let b = f.dot(d);
-    let c = f.length_squared() - r * r;
-    let disc = b * b - a * c;
-    if disc <= 0.0 {
-        return None;
-    }
-    let sq = disc.sqrt();
-    let (s0, s1) = (((-b - sq) / a).max(0.0), ((-b + sq) / a).min(1.0));
-    (s1 > s0).then_some((s0, s1))
-}
-
-impl Boundary {
-    /// Total length of reflecting boundary inside the disc `B(x, r)`.
-    pub fn neumann_length_in_disc(&self, x: Vec2, r: f64) -> f64 {
-        let mut total = 0.0;
-        self.neumann_bvh.for_each_in_disc(x, r, |i| {
-            let s = &self.neumann[i as usize];
-            if let Some((a, b)) = clip_to_disc(s, x, r) {
-                total += (b - a) * s.length();
-            }
-        });
-        total
-    }
-
-    /// Sample a point uniformly by arc length on the reflecting boundary inside
-    /// `B(x, r)`, driven by `u ∈ [0, 1)`. Returns the point, the segment's left
-    /// normal and the total length `L` (the sample's inverse density).
-    /// Two passes over the segments, no allocation.
-    pub fn sample_neumann_in_disc(&self, x: Vec2, r: f64, u: f64) -> Option<NeumannSample> {
-        let total = self.neumann_length_in_disc(x, r);
-        if total <= 0.0 {
-            return None;
-        }
-        // Second pass in the same (deterministic) order as the first.
-        let mut target = u * total;
-        let mut found: Option<(usize, f64)> = None;
-        let mut last = None;
-        self.neumann_bvh.for_each_in_disc(x, r, |i| {
-            if found.is_some() {
-                return;
-            }
-            let s = &self.neumann[i as usize];
-            if let Some((a, b)) = clip_to_disc(s, x, r) {
-                let len = (b - a) * s.length();
-                last = Some((i as usize, b));
-                if target < len {
-                    found = Some((i as usize, a + (b - a) * (target / len)));
-                } else {
-                    target -= len;
-                }
-            }
-        });
-        // Round-off can push `target` past the end: use the last piece's end.
-        found.or(last).map(|(i, t)| {
-            let s = &self.neumann[i];
-            NeumannSample { point: s.a + t * s.direction(), normal: s.left_normal(), total_length: total }
-        })
-    }
-}
-
-impl Boundary {
-    /// Distance from `x` to the reflecting boundary, ignoring segment `skip`
-    /// and every part of the others outside the closed half-plane
-    /// `{p : (p − a)·n ≥ 0}` (`n` unit). Used for mirror balls: only walls on
-    /// the street side of the mirror wall's line constrain the ball.
-    pub fn neumann_distance_in_halfplane(&self, x: Vec2, skip: usize, a: Vec2, n: Vec2) -> f64 {
-        self.neumann_bvh
-            .nearest(x, |i| {
-                if i as usize == skip {
-                    return f64::INFINITY;
-                }
-                let s = &self.neumann[i as usize];
-                let (da, db) = ((s.a - a).dot(n), (s.b - a).dot(n));
-                // Clip the segment to the half-plane.
-                let (p, q) = match (da >= 0.0, db >= 0.0) {
-                    (true, true) => (s.a, s.b),
-                    (false, false) => return f64::INFINITY,
-                    (true, false) => (s.a, s.a + (da / (da - db)) * (s.b - s.a)),
-                    (false, true) => (s.a + (da / (da - db)) * (s.b - s.a), s.b),
-                };
-                match Segment::new(p, q) {
-                    Ok(c) => (x - c.closest_point(x)).length_squared(),
-                    Err(_) => (x - p).length_squared(), // clipped to a single point
-                }
-            })
-            .map_or(f64::INFINITY, |(dsq, _)| dsq.sqrt())
-    }
-}
-
-/// A point on the reflecting boundary drawn by [`Boundary::sample_neumann_in_disc`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NeumannSample {
-    pub point: Vec2,
-    /// Left normal of its segment. For counter-clockwise obstacle polygons
-    /// (domain on the right of every wall) this is the outward normal of the
-    /// flow domain, pointing into the obstacle.
-    pub normal: Vec2,
-    pub total_length: f64,
-}
-
 fn closest(segs: &[Segment], x: Vec2) -> Option<ClosestPoint> {
     let mut best: Option<(f64, Vec2, usize)> = None;
     for (i, s) in segs.iter().enumerate() {
@@ -289,11 +183,7 @@ fn closest(segs: &[Segment], x: Vec2) -> Option<ClosestPoint> {
 #[inline]
 fn side(x: Vec2, a: Vec2, e: Vec2, tol: f64, inward: Option<Vec2>) -> Option<bool> {
     let s = e.perp_dot(x - a) / e.length();
-    if s.abs() > tol {
-        Some(s > 0.0)
-    } else {
-        inward.map(|n| e.perp_dot(n) > 0.0)
-    }
+    if s.abs() > tol { Some(s > 0.0) } else { inward.map(|n| e.perp_dot(n) > 0.0) }
 }
 
 #[inline]
@@ -403,25 +293,6 @@ mod tests {
         assert!(b.ray_neumann(Vec2::new(2.0, 2.0), d, 10.0, None).is_some());
     }
 
-    #[test]
-    fn disc_clipping_and_sampling() {
-        let b = unit_square_obstacle();
-        // Disc of radius 0.5 around (1, 0.5) holds the whole right wall (length 1)
-        // and only touches the two corners of the others.
-        let len = b.neumann_length_in_disc(Vec2::new(1.0, 0.5), 0.5);
-        assert!((len - 1.0).abs() < 1e-12, "{len}");
-        // Disc around the corner (1, 1) of radius 0.3 covers 0.3 of two walls.
-        assert!((b.neumann_length_in_disc(Vec2::ONE, 0.3) - 0.6).abs() < 1e-12);
-        assert!(b.sample_neumann_in_disc(Vec2::splat(5.0), 1.0, 0.5).is_none());
-        // Uniform by length: u sweeps the 0.6 total.
-        for (u, want) in [(0.0, Vec2::new(1.0, 0.7)), (0.25, Vec2::new(1.0, 0.85))] {
-            let s = b.sample_neumann_in_disc(Vec2::ONE, 0.3, u).unwrap();
-            assert!((s.point - want).length() < 1e-12, "{u}: {:?}", s.point);
-            assert_eq!(s.normal, -Vec2::X); // CCW square: left normal of the right wall points inward
-            assert!((s.total_length - 0.6).abs() < 1e-12);
-        }
-    }
-
     /// The BVH-backed queries agree with linear scans on a cluttered scene.
     #[test]
     fn bvh_queries_match_linear_scans() {
@@ -456,33 +327,16 @@ mod tests {
             }
             assert_eq!(b.silhouette_distance(x, 1e-12, None), sil);
             // First ray hit (every 8th ray axis-parallel, the NaN-prone case).
-            let d = if rnd() < 0.125 { [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y][(4.0 * rnd()) as usize] } else { Vec2::from_angle(std::f64::consts::TAU * rnd()) };
+            let d = if rnd() < 0.125 {
+                [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y][(4.0 * rnd()) as usize]
+            } else {
+                Vec2::from_angle(std::f64::consts::TAU * rnd())
+            };
             let t_max = 5.0 * rnd();
             let brute_t = b.neumann.iter().filter_map(|s| s.ray_intersect(x, d, 0.0, t_max)).fold(f64::INFINITY, f64::min);
             let got = b.ray_neumann(x, d, t_max, None).map_or(f64::INFINITY, |h| h.t);
             assert_eq!(got, brute_t);
-            // Wall length inside a disc.
-            let r = 2.0 * rnd();
-            let brute_l: f64 = b.neumann.iter().filter_map(|s| clip_to_disc(s, x, r).map(|(a, c)| (c - a) * s.length())).sum();
-            assert!((b.neumann_length_in_disc(x, r) - brute_l).abs() <= 1e-12 * (1.0 + brute_l));
         }
-    }
-
-    #[test]
-    fn halfplane_distance_ignores_the_far_side() {
-        // Square obstacle; mirror wall = right wall (segment 1), street side x ≥ 1.
-        let b = unit_square_obstacle();
-        let x = Vec2::new(1.5, 0.5);
-        // Without the half-plane, top/bottom walls are 0.5 + away; clipped to x ≥ 1
-        // only their right endpoints remain, at distance sqrt(0.25 + 0.25).
-        let d = b.neumann_distance_in_halfplane(x, 1, Vec2::new(1.0, 0.0), Vec2::X);
-        assert!((d - 0.5f64.sqrt()).abs() < 1e-12, "{d}");
-        // A second obstacle on the street side counts.
-        let other = Polygon::rectangle(Vec2::new(2.0, 0.0), Vec2::new(3.0, 1.0)).unwrap().into_polyline();
-        let sq = Polygon::rectangle(Vec2::ZERO, Vec2::ONE).unwrap().into_polyline();
-        let b2 = Boundary::new(&[], &[sq, other]).unwrap();
-        let d2 = b2.neumann_distance_in_halfplane(Vec2::new(1.8, 0.5), 1, Vec2::new(1.0, 0.0), Vec2::X);
-        assert!((d2 - 0.2).abs() < 1e-12, "{d2}");
     }
 
     #[test]

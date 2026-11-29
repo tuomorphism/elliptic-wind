@@ -1,100 +1,134 @@
 # elliptic-wind
 
 A Rust implementation of **Walk on Decomposed Subdomains** (WoDS) for 2D
-elliptic boundary value problems, extended to non-zero source and Neumann flux
-data, with an urban potential-flow pipeline on real building footprints.
+elliptic boundary value problems.
 
-WoDS is a hybrid solver: Monte Carlo walks estimate *local* solution operators
-on small subdomains, and a deterministic sparse solve couples them across the
-whole domain. The walks stay short, and the long-range coupling that makes pure
-Monte Carlo noisy becomes linear algebra instead.
+WoDS is a hybrid solver. Monte Carlo walks estimate *local* solution operators
+on small subdomains by binning where they exit; a deterministic sparse solve
+then couples those operators across the whole domain. The walks stay short, and
+the long-range coupling that makes pure Monte Carlo noisy becomes linear
+algebra instead — at the price of a fixed, resolution-dependent discretisation
+bias.
 
 ```
-  -Δu = f      in Ω          Ω = a box minus building footprints
-     u = g     on ∂Ω_D       the outer box (absorbing)
- ∂u/∂n = h     on ∂Ω_N       walls (reflecting; n points out of Ω, into the building)
+  Δu = 0       in Ω          Ω = a box minus obstacles
+   u = g       on ∂Ω_D       the outer box (absorbing)
+∂u/∂n = 0      on ∂Ω_N       obstacle walls (reflecting)
 ```
 
 **The paper:** Jambon, Nabizadeh and Konaković Luković, *Walk on Decomposed
 Subdomains: A Hybrid Monte Carlo–Deterministic Solver for Elliptic PDEs*, ACM
 TOG 45(4) Art. 132, July 2026 ([doi](https://doi.org/10.1145/3811340),
-[project page](https://clementjambon.github.io/wods)). It treats `f = 0`,
-`h = 0` and names the general case as future work. **`docs/paper-map.md` maps
-every section of the paper to the code, and marks every place this
-implementation departs from it or goes beyond it.**
+[project page](https://clementjambon.github.io/wods)).
+
+This repository implements that method and only that method: the homogeneous
+case the paper treats, with no source term and zero Neumann data.
+**`docs/paper-map.md`** maps every section of the paper to the code, lists the
+four places the implementation still differs, and states what is verified and
+what is not.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `crates/wods-geom` | 2D primitives, BVH, boundary and silhouette queries, shapefile loader |
-| `crates/wods-mc` | Walk on Stars with source and flux terms, gradients, mirror balls |
-| `crates/wods-solver` | Tiles, interface spans and nodes, the sparse interface solve, operator cache |
-| `crates/wods-wind` | RK4 streamlines and flow diagnostics on a sampled velocity field |
+| `crates/wods-geom` | 2D primitives, BVH, closest-point / ray / silhouette queries, shapefile loader |
+| `crates/wods-mc` | Walk on Stars, and the panel-binning tabulation of a local operator |
+| `crates/wods-solver` | Tiles, panels, the co-edge operators, the sparse interface solve, the operator cache |
 | `crates/wods-cli` | The `wods` binary |
-| `docs/paper-map.md` | Paper ↔ code, departures, extensions, open gaps |
-| `docs/walkthrough/` | Six PDFs deriving the solver, each marking what is proven, cited, assumed or only tested |
-| `docs/research/` | Prior-art review behind the extensions, and its source notes |
+| `docs/paper-map.md` | Paper ↔ code, remaining deviations, open gaps |
+| `docs/walkthrough/` | Six PDFs deriving the estimators; see its README for which parts describe branch-only work |
+| `docs/research/` | Prior-art review and its source notes |
 | `docs/status.md` | Where the work stands and what is next |
-| `viz/` | Builds the interactive Helsinki Wind Field and Walk Explorer pages |
 | `blog/` | Figure generators for a written explainer |
-| `SPEC.md` | The original build contract |
+| `SPEC.md` | The original build contract (wider in scope than this branch) |
 
 ## Quick start
 
 ```sh
-cargo test --workspace                     # unit, analytic and cache tests
+cargo test --workspace          # 47 tests: analytic, structural, cache
 cargo build --release -p wods-cli
 ```
 
-A three-building scene in Helsinki, solved and traced (about 75 s on 8 cores):
+Two exports, about ten seconds together:
 
 ```sh
-target/release/wods urban data/export_Building --window 570,250,710,370 --margin 40 \
-    --tile 20 --spacing 1 --samples 128 --out out/helsinki-block.json --grid 1 --pairs 512
-target/release/wods streamlines out/helsinki-block.json --out out/streamlines-block.json \
-    --seed-spacing 3 --lattice 15 --step 0.25
+target/release/wods viz         # out/viz.json   — single-domain fields, convergence, traces
+target/release/wods viz-tiled   # out/tiled.json — the decomposed solve: panels, walks, field
 ```
 
-Other scenes: change `--window` (local metres; `wods footprints data/export_Building`
-prints the local origin and extent). `wods urban --direct` solves the potential
-`φ` itself instead of the disturbance `ψ`. Full subcommand list: `wods --help`.
+`viz-tiled` prints what it solved, for example:
 
-Reference scenes with manufactured solutions, used by the pages and the figures:
-
-```sh
-target/release/wods viz          # out/viz.json  — single-domain fields, convergence, traces
-target/release/wods viz-tiled    # out/tiled.json — a tiled solve: layout, nodes, local walks
 ```
+cylinder: T=4 B=8 N=32, 176 unknown panels, RMSE 2.35e-2, solve 0.1s, field 0.2s
+laplace:  T=3 B=8 N=24,  96 unknown panels, RMSE 1.07e-2, solve 0.0s, field 0.0s
+```
+
+`wods footprints <shapefile>` loads building footprints, merges shared walls and
+reports the result; it is a geometry utility, not part of the solve. Full list:
+`wods --help`.
+
+## Using the solver
+
+```rust
+use wods_geom::{Polygon, Vec2};
+use wods_mc::WalkConfig;
+use wods_solver::{LayoutConfig, Scene, SolverConfig, TiledSolver};
+
+let obstacles = [Polygon::regular(Vec2::ZERO, 0.5, 128)?];
+let g = |p: Vec2| p.x;                       // boundary values on the box
+let scene = Scene {
+    min: Vec2::splat(-2.0),
+    max: Vec2::splat(2.0),
+    obstacles: &obstacles,
+    dirichlet: &g,
+    data_version: 0,                         // bump whenever `g` changes
+};
+let config = SolverConfig {
+    layout: LayoutConfig { nx: 4, ny: 4, panels: 8 },   // T = 4, B = 8
+    walk: WalkConfig::for_scale((scene.max - scene.min).length()),
+    samples_per_panel: 512,
+    run_seed: 42,
+};
+let solver = TiledSolver::solve(scene, config)?;
+let field = solver.interior_field()?;        // per-tile B × B values
+```
+
+`TiledSolver::solve_cached` takes an `OperatorCache`, so editing the geometry
+re-tabulates only the domains the edit touches.
 
 ## What is verified, and what is not
 
-Every estimator is checked against a manufactured or closed-form solution, not
-only against itself: Laplace and Poisson on the unit square, flow past a
-cylinder, a channel with wall flux, and the tiled solves of each. The cache
-tests assert that editing geometry recomputes exactly the affected rows.
+Every estimator is checked against a closed-form solution, not only against
+itself: Laplace on the unit square, flow past a cylinder, and the decomposed
+solve of each, plus a check that the decomposed answer agrees with untiled Walk
+on Stars on the same geometry. The structural property the paper's §5.1 argument
+needs — every tabulated row is a probability distribution — is asserted
+directly. The cache tests assert that editing geometry recomputes exactly the
+affected rows, bit for bit.
 
-The urban scenes are the weak point, and deliberately so:
-
-* **Potential flow has no wakes.** It is symmetric front-to-back around every
-  building, and all circulations are zero. Treat the fields as a fast
-  geometric screen of blockage and channelling, not as pedestrian wind comfort.
-* **Finding F1 is open.** Wall-flux samples are not visibility-tested, so the
-  published Helsinki fields carry an unmeasured bias near thin, elongated
-  buildings. See `docs/paper-map.md` and `docs/status.md`.
-* **No independent reference solution** exists for the urban scenes yet (G3).
+Not established here: any performance or accuracy claim *relative* to other
+methods. There are no FEM/FDM baselines, no convergence study across `T` and
+`B`, and the panel discretisation bias has not been separated from Monte Carlo
+noise (it is below the noise floor on the scenes tested). See the open gaps in
+`docs/paper-map.md`.
 
 ## Conventions
 
-* Signs: `-Δu = f`; `∂u/∂n = h` with `n` pointing out of the domain, into the
-  building. Obstacle rings are counter-clockwise.
+* Signs: `Δu = 0`; walls carry zero flux, with `n` pointing out of the domain,
+  into the obstacle. Obstacle rings are counter-clockwise.
 * Determinism: every stochastic routine takes a stream key derived from
   `(domain signature, start position, sample index, run seed)`, so results are
-  reproducible and independent of thread count
-  (`bitwise_deterministic_across_thread_counts`).
-* Validation: check every estimator change against a manufactured solution, not
-  only internal consistency.
-* Pages: run `node viz/check_page.js <page>` before publishing one.
+  reproducible and independent of thread count.
+* Validation: check every estimator change against a closed-form or
+  manufactured solution, not only internal consistency.
 
 Generated output (`out/`, `target/`, built figures, the paper PDF) is
 git-ignored.
+
+## Branches
+
+`main` is the paper, implemented. The `extensions` branch carries earlier work
+that went further — non-zero source and Neumann data, affine local operators,
+the disturbance split, gradients with mirror balls, replicate error bars, cubic
+interface interpolation, streamlines, and the Helsinki urban pipeline with its
+interactive pages.

@@ -4,7 +4,6 @@ members = [
     "crates/wods-geom",
     "crates/wods-mc",
     "crates/wods-solver",
-    "crates/wods-wind",
     "crates/wods-cli",
 ]
 
@@ -17,7 +16,6 @@ license = "MIT OR Apache-2.0"
 wods-geom = { path = "crates/wods-geom" }
 wods-mc = { path = "crates/wods-mc" }
 wods-solver = { path = "crates/wods-solver" }
-wods-wind = { path = "crates/wods-wind" }
 glam = { version = "0.30", features = ["serde"] }
 rand = "0.9"
 rand_xoshiro = "0.7"

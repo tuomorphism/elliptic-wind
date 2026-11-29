@@ -1,5 +1,12 @@
 # SPEC.md — WoDS Elliptic & Urban Wind Solver (Rust)
 
+> **Scope note (2026-11-29).** This is the original build contract, and it is
+> wider than what `main` now implements. `main` implements the WoDS paper only:
+> `Δu = 0` with zero-flux walls, no gradients, no streamlines, no urban wind
+> pipeline. The urban application described below, and the `wods-wind` crate it
+> calls for, live on the `extensions` branch. See `docs/paper-map.md` for what
+> `main` does and `docs/status.md` for why.
+
 ## 1. Objective & Scope
 Build a high-performance, reproducible Rust solver implementing **Walk on Decomposed Subdomains (WoDS)** for 2D/2.5D elliptic boundary value problems (Laplace, Poisson, and mixed Dirichlet/Neumann problems), with an application pipeline for steady potential/pressure wind fields and streamlines around 2D/2.5D building footprints (such as Helsinki city blocks).
 

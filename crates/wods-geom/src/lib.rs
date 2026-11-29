@@ -23,10 +23,10 @@ pub mod io;
 mod polyline;
 mod segment;
 
-pub use boundary::{Boundary, ClosestPoint, NeumannSample, RayHit};
+pub use boundary::{Boundary, ClosestPoint, RayHit};
 pub use error::GeomError;
 pub use polyline::{Polygon, Polyline};
-pub use segment::{cross, Segment};
+pub use segment::{Segment, cross};
 
 /// 2D vector type used throughout WoDS.
 pub use glam::DVec2 as Vec2;

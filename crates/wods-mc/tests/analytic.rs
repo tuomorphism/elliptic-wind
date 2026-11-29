@@ -6,7 +6,7 @@
 
 use std::f64::consts::PI;
 use wods_geom::{Boundary, Polygon, Vec2};
-use wods_mc::{estimate_point, Estimate, Problem, StreamKey, WalkConfig};
+use wods_mc::{Estimate, Problem, StreamKey, WalkConfig, estimate_point};
 
 fn unit_square() -> Boundary {
     let sq = Polygon::rectangle(Vec2::ZERO, Vec2::ONE).unwrap().into_polyline();
@@ -40,22 +40,6 @@ fn wos_laplace_unit_square() {
         let x = Vec2::new(x, y);
         let est = estimate_point(&prob, &cfg, x, 20_000, key(i as u64)).unwrap();
         assert_close(&est, u(x), 1e-3, &format!("laplace at {x}"));
-    }
-}
-
-#[test]
-fn wos_poisson_unit_square() {
-    // u = sin(πx) sin(πy), -Δu = 2π² u, u = 0 on the boundary.
-    let u = |p: Vec2| (PI * p.x).sin() * (PI * p.y).sin();
-    let f = move |p: Vec2| 2.0 * PI * PI * u(p);
-    let g = |_: Vec2| 0.0;
-    let b = unit_square();
-    let prob = Problem::new(&b, &g).unwrap().with_source(&f);
-    let cfg = WalkConfig::for_scale(b.scale());
-    for (i, &(x, y)) in SQUARE_PTS.iter().enumerate() {
-        let x = Vec2::new(x, y);
-        let est = estimate_point(&prob, &cfg, x, 20_000, key(i as u64)).unwrap();
-        assert_close(&est, u(x), 2e-3, &format!("poisson at {x}"));
     }
 }
 

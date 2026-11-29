@@ -3,59 +3,88 @@
 Where this project stands, for picking it up on another machine.
 Last updated 2026-11-29.
 
-## What exists
-- **Solver crates:**
-  - `wods-geom`: geometry, BVH and the shapefile loader.
-  - `wods-mc`: Walk on Stars with source and wall flux, gradients and mirror balls.
-  - `wods-solver`: the tiled interface solve, cache and replicate error bars.
-  - `wods-wind`: RK4 streamlines.
-  - `wods-cli`: the command-line tool.
-- **Pages:** `viz/` builds the Helsinki Wind Field and the Walk Explorer pages (see `viz/README.md`).
-- **Blog figures:** `blog/figures/` generates the explainer figures (see `blog/README.md`).
-- **Math walkthrough:** six PDFs in `docs/walkthrough/pdf/`. Each marks what is derived, cited, assumed or only tested, and compares with the paper.
-- **Literature review:** `docs/research/novelty-review.md`, with its source notes in
-  `docs/research/notes/`.
-- **The paper:** `wods.pdf` in the repo root (Jambon et al., *Walk on Decomposed Subdomains*, TOG 2026). It is git-ignored; download it separately.
+## What this branch is
 
-## Current scene
-Three buildings in Helsinki: an L-shape, a rotated slab and a staggered terrace.
+`main` implements the WoDS paper and nothing else: `Δu = 0` on a box minus
+obstacles, prescribed values on the box, zero flux on the walls. Everything
+that went beyond the paper was moved to the **`extensions`** branch on
+2026-11-29 (see the end of this file).
+
+## What exists
+
+- **Solver crates:**
+  - `wods-geom`: geometry, BVH, closest-point / ray / silhouette queries, shapefile loader.
+  - `wods-mc`: Walk on Stars, and the panel-binning tabulation of a local operator.
+  - `wods-solver`: tiles, panels, co-edge operators, the sparse interface solve, the cache.
+  - `wods-cli`: the `wods` binary (`viz`, `viz-tiled`, `footprints`).
+- **Blog figures:** `blog/figures/` generates eleven SVGs for a written
+  explainer — seven schematic, four from real solver output (`blog/README.md`).
+- **Paper map:** `docs/paper-map.md` — section-by-section correspondence, the
+  four remaining deviations, what is verified, and the open gaps. Read this first.
+- **Math walkthrough:** six PDFs in `docs/walkthrough/pdf/`. Parts 2, 4, 5 and 6
+  derive estimators that now live only on the `extensions` branch; see
+  `docs/walkthrough/README.md`.
+- **Literature review:** `docs/research/novelty-review.md`, with its source
+  notes in `docs/research/notes/`. It assesses the *extension* work, so it reads
+  as history on this branch.
+- **The paper:** `wods.pdf` in the repo root (git-ignored; download separately).
+
+## Current scenes
+
+Two closed-form scenes, both exported by `wods viz-tiled`:
 
 ```sh
-target/release/wods urban data/export_Building --window 570,250,710,370 --margin 40 \
-    --tile 20 --spacing 1 --samples 128 --out out/helsinki-block.json --grid 1 --pairs 512
+target/release/wods viz-tiled
+# cylinder: T=4 B=8 N=32, 176 unknown panels, RMSE 2.35e-2
+# laplace:  T=3 B=8 N=24,  96 unknown panels, RMSE 1.07e-2
 ```
 
-Small windowed scenes are the default for experiments. The full 217-building district fits poorly next to its short, cornered façades.
-
 ## Open items, in order
-1. **F1: fix the wall-flux visibility bug** (`crates/wods-mc/src/walk.rs`, around line 215).
-   - Count a flux sample z only if it is visible from x:
-     - when x is on a wall, require (z − x)·n_in ≥ −1e-9·|z − x|, so the walker's own face counts;
-     - the ray x → z, skipping the walker's own segment, must hit nothing before z.
-   - Turn `crates/wods-mc/examples/flux_visibility.rs` (thin slab, manufactured solution) into a regression test.
-   - Then rerun the Helsinki scene. See walkthrough part 2.
-2. **G1–G3:**
-   - G1: the minimum star-radius clamp is unchecked on the Helsinki scene.
-   - G2: no invertibility proof for cubic interface weights.
-   - G3: no independent reference solution (FEM or boundary elements) for the urban scenes.
-3. **Paper plan** (from the literature review): a Eurographics short paper on affine WoDS operators (nonzero f, h) plus the disturbance split φ = U·x + ψ, posted to arXiv early.
-   - Validation needed first: a manufactured solution with f, h ≠ 0, then flow past a cylinder against the exact solution.
 
-## Reading the paper together
-We are reading the WoDS paper section by section, with questions as they come up. Covered so far:
-- §3: two decompositions. Tiles have artificial Dirichlet interfaces, and Hᵢ maps Dirichlet data to the interior, with the walls built into the operator.
-- The Poisson kernel as a first-exit probability density (§4.2, App. A): why it is ≥ 0 and integrates to 1, the 1D gambler's-ruin example, Kakutani's theorem, and estimating it by counting exits.
-
-Next: §4.2, the panel discretisation, then §5.1 on absorbing Markov chains (Fig. 9).
-
-## Done since the last update
-- **F2 (closed):** the replicate error-bar doc comment in `crates/wods-solver/src/lib.rs`
-  now says what the spread does and does not estimate (variance to first order; not
-  the `E[Ĝ⁻¹] ≠ G⁻¹` bias, nor the interpolation bias).
-- Docs reorganised: `docs/paper-map.md` maps the paper to the code and marks every
-  extension; the literature review moved under `docs/research/`.
+1. **Stratified start sampling.** The paper draws walk start points by
+   stratified sampling *within* each panel (§6.2); this code starts every walk
+   at the panel centre. That makes the collocation bias first-order in the panel
+   width instead of averaged over it. It is the largest remaining gap between
+   this implementation and the paper, and it is a contained change to
+   `TiledSolver::solve` / `tabulate`: draw `samples_per_panel` start points
+   inside the panel instead of reusing its centre, keeping the stream key tied
+   to the panel so determinism survives.
+2. **Isolate the discretisation bias.** At practical budgets the error is Monte
+   Carlo noise, not panel bias: on a linear solution the panel RMSE stays near
+   `4e-3` from `B = 2` to `B = 16` at 16k walks per panel, which is the noise
+   floor. To see the bias, either push the sample count far higher on a small
+   scene or average many seeds. Until then nothing can be said about how the
+   error scales in `B`, which is the paper's central accuracy claim (Fig. 13).
+3. **G1: the minimum star radius.** `WalkConfig::min_star_radius` (`1e-4 ×`
+   diagonal) can admit a silhouette point into the star, which is the biased
+   configuration the silhouette rule exists to prevent. Never measured in
+   isolation.
+4. **Benchmarks.** No FEM/FDM/WoSt comparison at matched resolution, and no
+   sweep of the `N = T × B` trade-off (§6.3). Nothing here supports a relative
+   performance claim.
+5. **Appendix E masking.** The paper offers an alternative that keeps panels
+   only partially inside the domain; the simple masking of §6.2 is what runs
+   here, and the field-error figure shows the error concentrating exactly where
+   the wall cuts the panels.
 
 ## Conventions
-- **Signs and data:** −Δu = f; ∂u/∂n = h with n pointing out of the domain, into the building; obstacles are counter-clockwise.
-- **Validation:** check every estimator change against a manufactured solution, not only internal consistency.
-- **Pages:** run `node viz/check_page.js <page>` before publishing.
+
+- **Signs and data:** `Δu = 0`; walls carry zero flux, `n` points out of the
+  domain and into the obstacle; obstacle rings are counter-clockwise.
+- **Validation:** check every estimator change against a closed-form or
+  manufactured solution, not only internal consistency.
+- **Determinism:** stream keys come from `(domain signature, start position,
+  sample index, run seed)` — never from global ids or iteration order.
+
+## History
+
+- **2026-11-29 — stripped to the paper.** Removed from `main`: source term `f`,
+  wall flux `h`, affine local operators, the disturbance split `φ = U·x + ψ`,
+  the gradient estimator and mirror balls, replicate error bars, cubic interface
+  interpolation, co-vertex domains, the `wods-wind` crate (RK4 streamlines), the
+  `urban` and `streamlines` CLI commands, and the `viz/` interactive pages.
+  `wods-solver` was rewritten around piecewise-constant panels with exit
+  binning, masking and the per-tile `ε/T`, as in §4.2 and §6.1–6.2.
+  All of that is preserved on the `extensions` branch, at commit `b925450`.
+- **F2 (closed):** the replicate error-bar doc comment was corrected before the
+  strip; the error bars themselves are now branch-only.
