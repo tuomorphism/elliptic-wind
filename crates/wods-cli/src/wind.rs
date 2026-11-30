@@ -46,19 +46,19 @@ pub enum Obstacle {
 }
 
 /// Field sampled on the `N × N` collocation grid, row-major from the bottom.
-struct Grid {
-    n: usize,
-    h: f64,
-    min: Vec2,
-    phi: Vec<Option<f64>>,
+pub(crate) struct Grid {
+    pub(crate) n: usize,
+    pub(crate) h: f64,
+    pub(crate) min: Vec2,
+    pub(crate) phi: Vec<Option<f64>>,
 }
 
 impl Grid {
-    fn at(&self, i: usize, j: usize) -> Option<f64> {
+    pub(crate) fn at(&self, i: usize, j: usize) -> Option<f64> {
         self.phi[j * self.n + i]
     }
 
-    fn point(&self, i: usize, j: usize) -> Vec2 {
+    pub(crate) fn point(&self, i: usize, j: usize) -> Vec2 {
         self.min + Vec2::new(i as f64 + 0.5, j as f64 + 0.5) * self.h
     }
 
@@ -66,7 +66,7 @@ impl Grid {
     /// `None` where neither side is available. The flag is `true` only when
     /// both directions used a full central difference; next to a wall the
     /// stencil degrades to one-sided and the result is much less trustworthy.
-    fn velocity_with_quality(&self, i: usize, j: usize) -> Option<(Vec2, bool)> {
+    pub(crate) fn velocity_with_quality(&self, i: usize, j: usize) -> Option<(Vec2, bool)> {
         let d = |lo: Option<f64>, me: f64, hi: Option<f64>| match (lo, hi) {
             (Some(a), Some(b)) => Some((b - a) / (2.0 * self.h)),
             (Some(a), None) => Some((me - a) / self.h),
@@ -80,13 +80,13 @@ impl Grid {
         Some((Vec2::new(d(xl, me, xr)?, d(yl, me, yr)?), central))
     }
 
-    fn velocity(&self, i: usize, j: usize) -> Option<Vec2> {
+    pub(crate) fn velocity(&self, i: usize, j: usize) -> Option<Vec2> {
         self.velocity_with_quality(i, j).map(|(v, _)| v)
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn solve(
+pub(crate) fn solve(
     obstacles: &[Polygon],
     g: &(dyn Fn(Vec2) -> f64 + Sync),
     min: Vec2,
@@ -144,7 +144,7 @@ fn rmse(grid: &Grid, exact: impl Fn(Vec2) -> f64) -> (f64, f64) {
 /// Only points whose velocity came from a full central difference in both
 /// directions are counted; adjacent to a wall the stencil goes one-sided and
 /// measures the differencing rather than the solve.
-fn wall_slip(grid: &Grid, obstacles: &[Polygon], band: f64) -> (f64, f64, usize) {
+pub(crate) fn wall_slip(grid: &Grid, obstacles: &[Polygon], band: f64) -> (f64, f64, usize) {
     let segs: Vec<_> = obstacles.iter().flat_map(|o| o.segments().collect::<Vec<_>>()).collect();
     let mut fracs = Vec::new();
     for k in 0..grid.n * grid.n {

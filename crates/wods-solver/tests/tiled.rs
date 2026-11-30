@@ -228,3 +228,39 @@ fn uniform_stream_past_a_cylinder() {
     assert!(rmse < 1.5e-1, "rmse {rmse:.3e} against the exact exterior potential");
     assert!(rmse > 1e-2, "rmse {rmse:.3e} is suspiciously small for a truncated box");
 }
+
+/// A non-uniform inflow is still an exactly solvable problem, so it can be
+/// checked like any other: the veering far field `wods city` imposes,
+///
+/// ```text
+///   φ(q) = U [ q_x cos α + q_y sin α − κ q_x q_y / L ]
+/// ```
+///
+/// has `Δφ = 0` because the cross term does, so with no obstacles in the way
+/// the solve must return the field whose trace it was given. This is what
+/// licenses reading the city run's departure from this field as the buildings'
+/// doing, rather than as the data being inconsistent.
+#[test]
+fn veering_inflow_matches_its_closed_form() {
+    let (alpha, kappa, side) = (PI / 4.0, 0.492, 4.0);
+    let (min, max) = (Vec2::ZERO, Vec2::splat(side));
+    let exact = move |p: Vec2| p.x * alpha.cos() + p.y * alpha.sin() - kappa * p.x * p.y / side;
+    // The veer is a genuine turn, not a relabelled uniform stream: the flow
+    // direction at the two ends of the box differs by tens of degrees.
+    let dir = |p: Vec2| {
+        let v = Vec2::new(alpha.cos() - kappa * p.y / side, alpha.sin() - kappa * p.x / side);
+        v.y.atan2(v.x).to_degrees()
+    };
+    let turn = dir(Vec2::ZERO) - dir(Vec2::new(side, 0.5 * side));
+    assert!((turn - 20.0).abs() < 1.0, "expected a 20° veer, got {turn:.1}°");
+
+    let scene = Scene { min, max, obstacles: &[], dirichlet: &exact, data_version: 0 };
+    let solver = TiledSolver::solve(scene, config(4, 8, side * 2.0_f64.sqrt(), 2048)).unwrap();
+    let (rmse, _) = panel_error(&solver, &exact, "veering inflow, panels");
+    let (f_rmse, f_max) = field_error(&solver, &exact, "veering inflow, field");
+    // Only Monte Carlo error is left: the data is the exact solution's trace.
+    // The potential spans about 3.7 across this box, so these are bounds of a
+    // few tenths of a percent, in line with the other scenes here.
+    assert!(rmse < 2e-2, "panel rmse {rmse:.3e}");
+    assert!(f_rmse < 2e-2 && f_max < 5e-2, "field rmse {f_rmse:.3e}, max {f_max:.3e}");
+}

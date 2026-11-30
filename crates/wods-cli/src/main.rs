@@ -5,6 +5,7 @@
 //! standard errors, convergence sweeps and traced walks. `wods viz-tiled`
 //! runs the full decomposed solve and exports its panels and tabulated field.
 
+mod city;
 mod operator;
 mod tiled;
 mod wind;
@@ -52,6 +53,38 @@ enum Cmd {
         out: Option<PathBuf>,
     },
     /// Potential flow past one obstacle in a box: uniform stream, zero-flux wall.
+    /// The paper's §7 urban case on real footprints, with a veering inflow.
+    City {
+        /// Shapefile path (`.shp`, `.dbf` or stem).
+        path: PathBuf,
+        #[arg(long, default_value_t = 0.5)]
+        merge_gap: f64,
+        #[arg(long, default_value_t = 0.05)]
+        simplify: f64,
+        /// Clear space around the footprints, as a fraction of the box side.
+        #[arg(long, default_value_t = 0.08)]
+        margin: f64,
+        /// Inflow direction in degrees counter-clockwise from east; 45 is a
+        /// wind out of the south-west.
+        #[arg(long, default_value_t = 45.0)]
+        inflow: f64,
+        /// Degrees the wind turns toward the east across the box.
+        #[arg(long, default_value_t = 20.0)]
+        veer: f64,
+        /// Tiles per axis (the paper's T).
+        #[arg(long, default_value_t = 24)]
+        tiles: usize,
+        /// Panels per axis (the paper's B).
+        #[arg(long, default_value_t = 8)]
+        panels: usize,
+        /// Walks per collocation point.
+        #[arg(long, default_value_t = 512)]
+        samples: u64,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     Wind {
         /// Obstacle shape.
         #[arg(long, value_enum, default_value_t = wind::Obstacle::Circle)]
@@ -360,6 +393,9 @@ fn main() -> Result<()> {
                 fs::write(&out, serde_json::to_string(&json)?)?;
                 eprintln!("wrote {}", out.display());
             }
+        }
+        Cmd::City { path, merge_gap, simplify, margin, inflow, veer, tiles, panels, samples, seed, out } => {
+            city::run(&path, merge_gap, simplify, margin, inflow, veer, tiles, panels, samples, seed, out.as_deref())?;
         }
         Cmd::Wind { obstacle, size, box_size, tiles, panels, samples, seed, out } => {
             wind::run(obstacle, size, box_size, tiles, panels, samples, seed, out.as_deref())?;

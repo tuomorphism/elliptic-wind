@@ -1,8 +1,14 @@
 # Blog figures
 
-Five figures for the explainer. Each carries its own key — line colours, a
+Six figures for the explainer. Each carries its own key — line colours, a
 contour interval, a ticked colour bar — but no caption: the words belong in
 the post, around the image.
+
+Two colour conventions run through all of them: **blue means geometry, or the
+Monte Carlo itself**, and **a filled magnitude ramp is ochre** — the speed
+figure's hue, shared exactly rather than approximated. Where width already
+carries a magnitude (the transition fan, the panel tally) the hue stays blue,
+because it has nothing left to say.
 
 * **flow net** (`flow_net.py`) — equipotentials of the solved potential with
   streamlines traced through it, crossing at right angles, past a circle and a
@@ -21,6 +27,14 @@ the post, around the image.
 * **panels** (`panels.py`) — a schematic of a row being built: real Walk on
   Spheres paths from a point on a shared interface, with their exits tallied
   into the panels of the surrounding outline.
+* **city** (`city.py`) — a veering wind through 217 merged Helsinki footprints.
+  Shading is speed *relative to the far-field wind at the same point*, because
+  the inflow is non-uniform and absolute speed would mostly redraw the boundary
+  data; blue is sheltered, ochre channelled. The arrows are the solved
+  direction on a coarse subgrid, and they are what shows the veer — north-east
+  along the south-west edge, swung toward the east by the far side. Buildings
+  are outlined rather than filled: 217 filled blocks at this scale read as a
+  smear, and the shading already says where they are.
 * **markov** (`markov.py`) — what the global operator does: one row of `P` on
   the left, the probabilities a single interface panel hands to the panels
   around it, every target inside the two tiles sharing that interface; one
@@ -41,6 +55,11 @@ python3 blog/figures/gradient_field.py --format both
 # the operator figure needs its own export, a few seconds
 target/release/wods operator --out out/operator.json
 python3 blog/figures/markov.py --format both
+
+# the city, on the real footprints — a few minutes
+target/release/wods city data/export_Building.shp --tiles 24 --panels 8 \
+    --samples 512 --out out/city.json
+python3 blog/figures/city.py --format both
 
 # the two schematics need no inputs at all
 python3 blog/figures/wake.py --format both
