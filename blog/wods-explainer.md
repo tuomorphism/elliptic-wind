@@ -1,9 +1,12 @@
 ---
 title: "Wind simulation with Markov Chains"
 description: "Solving a simplified model of wind with Walk on Decomposed Subdomains, a hybrid Monte Carlo and deterministic solver for elliptic PDEs."
-date: 2026-11-29
-draft: true
+publishDate: 2026-11-29
+draft: false
+tags: ["monte-carlo", "pde", "rust", "simulation"]
 ---
+
+# Wind simulation with Markov Chains
 
 # Introduction
 
@@ -27,7 +30,7 @@ where the boundary is split into two parts: $\partial \Omega_D$, the outer frame
 
 Interpreted physically, the equations state that the wind is streaming around obstacles, with no vortices. Furthermore, the amount of fluid stays constant, and outside of the domain the fluid behaves in a very simple manner, stated by our boundary condition. Realistically, this toy model does not model an actual wind flow, but it serves as a good macro-level approximation of wind, let's say around large buildings, streets, and across the sea.
 
-![Potential flow past a cylinder beside a sketch of the separated flow it leaves out](figures/wake.svg)
+![Potential flow past a cylinder beside a sketch of the separated flow it leaves out](figures/wake.png)
 
 The right panel is how a real fluid actually behaves, the flow separates near the shoulders and recirculates behind the body. Our only potential flow model has no way of producing this, so our solution comes out identical upstream and downstream.
 
@@ -41,7 +44,7 @@ $$
 
 where $U \cdot x$ is the ordinary dot product of the velocity with the position. This is what makes the stream uniform: $\nabla (U \cdot x) = U$, so with the obstacles taken away the wind would be exactly $U$ at every point of the domain. Here we take $U = (1, 0)$, so the wind enters from the left at unit speed, and we put a circle in one domain and a square in the other.
 
-![Flow nets past a circle and a square: streamlines in blue, equipotentials in ochre](figures/flow-net.svg)
+![Flow nets past a circle and a square: streamlines in blue, equipotentials in ochre](figures/flow-net.png)
 
 Streamlines and equipotentials together make what is classically called a flow net, and the two families always cross at right angles since $u = \nabla \phi$. Most of the information is in the spacing: tight contours above and below each obstacle mean fast wind, wide gaps in front of and behind it mean the flow has nearly stopped. Note that in the square case we have these "singularities" in the equipotentials due to the straight corners.
 
@@ -118,7 +121,7 @@ $$
 
 so that $e$ ends up in the interior of $\tilde{\Omega}_e$ rather than on its boundary.
 
-![Walks from a point on a shared interface, with their exits tallied into the panels around it](figures/panels.svg)
+![Walks from a point on a shared interface, with their exits tallied into the panels around it](figures/panels.png)
 
 Walks started on the interface now have somewhere to go, and tallying where they land, panel by panel, is exactly the row from the previous section. The difference is that the row is now local, since every panel it can reach lies on the outline of those two tiles, so the walks are short and the matrix comes out sparse.
 
@@ -141,7 +144,7 @@ $$
 
 is the expected boundary value that a walk started at interface point $x_i$ ends up with. Writing $\mathbf{N} = (\mathbf{I} - \mathbf{Q})^{-1}$, which is the fundamental matrix of the chain [6], the global solution operator is $\mathbf{H}_\text{global} = \mathbf{N}\mathbf{R}$. The correspondence being used here, between absorbing random walks and discrete harmonic functions, is a classical one [7].
 
-![One row of the transition matrix beside the response of the whole domain to a single boundary panel](figures/markov.svg)
+![One row of the transition matrix beside the response of the whole domain to a single boundary panel](figures/markov.png)
 
 The left panel is one row on the real geometry, measured from sixteen thousand walks started at the highlighted point. All 48 targets sit inside the two tiles sharing that interface, the probabilities sum to 1.00, and the largest single one is only 0.075, so the mass spreads out rather than concentrating anywhere. Everything stochastic in the method happens at this level, inside one pair of tiles at a time.
 
@@ -160,7 +163,7 @@ The first is one sparse solve for the entire domain. The second is a small matri
 
 The flow net at the top is a fairly nice view, since the potential $\phi$ is the quantity the solver estimates and it comes out smooth. The wind speed, formally $\|\nabla \phi\|$, is a different matter, because to get it we have to compute the gradient of $\phi$ numerically, amplifying any noise we have in the estimated potential.
 
-![Wind speed past a circle and a square, banded about the free stream](figures/gradient-field.svg)
+![Wind speed past a circle and a square, banded about the free stream](figures/gradient-field.png)
 
 Blue is slower than the free stream and ochre is faster. The large-scale structure is the same thing the flow net showed, stagnation in front of and behind each obstacle and acceleration above and below, but now the Monte Carlo-based estimation is visible underneath it as noise.
 
@@ -187,7 +190,7 @@ $$
 
 blowing at $45^\circ$ in the south-west corner and turning clockwise to $25^\circ$ by the eastern edge.
 
-![A veering wind through the building footprints of Lauttasaari, shaded by speed against the far field](figures/city.svg)
+![A veering wind through the building footprints of Lauttasaari, shaded by speed against the far field](figures/city.png)
 
 We can see in action how the solver behaves. With $T = 24$ and $B = 8$ the collocation grid is $N = 192$ cells of about 7 metres, which separates the buildings but does not resolve a courtyard, and 94% of the grid points land in the open. The 8262 interface panels took four minutes to tabulate at 4096 walks each, and the interior operators another sixteen.
 
@@ -195,7 +198,7 @@ The shading is speed divided by the far-field speed at the same point rather tha
 
 The same solve reads differently as a flow net, the way we drew the circle and the square at the start. That one answers where the air goes rather than how fast it is moving.
 
-![Flow net of the same solve: evenly spaced streamlines crossing equipotentials at right angles](figures/city-streamlines.svg)
+![Flow net of the same solve: evenly spaced streamlines crossing equipotentials at right angles](figures/city-streamlines.png)
 
 The streamlines are traced through the same velocity grid, spaced 17 metres apart so that the streets get lines of their own. Seeding them only along the inflow edges does not work here, since the built area deflects those lines around itself as a single block and leaves the inside empty. The equipotentials are contours of $\phi$ at 40 metre steps, and they still cross the streamlines at right angles, since that is a property of $u = \nabla \phi$ and not of the geometry we happened to put in the way.
 

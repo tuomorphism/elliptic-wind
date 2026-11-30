@@ -145,7 +145,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--out', default=DEFAULT_OUT)
     ap.add_argument('--theme', default='auto', choices=['auto', 'light', 'dark'])
-    ap.add_argument('--format', default='svg', choices=['svg', 'pdf', 'both'])
+    ap.add_argument('--format', default='svg', choices=['svg', 'pdf', 'png', 'both', 'all'])
     ap.add_argument('--check', action='store_true', help='report the sketch\'s reversed-flow region')
     a = ap.parse_args()
     if a.check:

@@ -81,6 +81,12 @@ TRANSLIT = {
 }
 
 
+# Raster resolution. The figures are drawn at roughly 650 pt, so this lands
+# near 1300 px wide, which is about 1.7x the column a post is read in: sharp
+# on a dense display without paying for pixels nobody sees.
+PNG_DPI = 144
+
+
 def _n(v) -> str:
     """Coordinates at 2 dp: plenty for a drawing, and much smaller on disk."""
     return f'{round(float(v), 2):g}'
@@ -470,17 +476,52 @@ class Fig:
         return bytes(buf)
 
     # -- output -------------------------------------------------------------
+    def png(self, dpi: int = PNG_DPI) -> bytes:
+        """Rasterise through the PDF with ghostscript.
+
+        These drawings are tens of thousands of little rectangles and
+        segments, so the vector forms run to megabytes and a browser has to
+        parse every one of them. A raster is an order of magnitude smaller
+        and draws instantly. It is single-theme by nature, which is why the
+        light palette is forced here regardless of `theme`.
+        """
+        import shutil
+        import subprocess
+        import tempfile
+
+        gs = shutil.which('gs') or shutil.which('gswin64c')
+        if gs is None:
+            raise RuntimeError('png output needs ghostscript (gs) on PATH')
+        was, self.theme = self.theme, 'light'
+        try:
+            pdf = self.pdf()
+        finally:
+            self.theme = was
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, 'f.pdf'), os.path.join(d, 'f.png')
+            with open(src, 'wb') as fh:
+                fh.write(pdf)
+            subprocess.run(
+                [gs, '-q', '-dNOPAUSE', '-dBATCH', '-dSAFER', '-sDEVICE=png16m',
+                 '-dTextAlphaBits=4', '-dGraphicsAlphaBits=4', f'-r{dpi}',
+                 f'-sOutputFile={dst}', src],
+                check=True, capture_output=True,
+            )
+            with open(dst, 'rb') as fh:
+                return fh.read()
+
     def save(self, directory: str, name: str, fmt: str = 'svg') -> list[str]:
         os.makedirs(directory, exist_ok=True)
+        formats = {'both': ['svg', 'pdf'], 'all': ['svg', 'pdf', 'png']}.get(fmt, [fmt])
         written = []
-        for f in (['svg', 'pdf'] if fmt == 'both' else [fmt]):
+        for f in formats:
             p = os.path.join(directory, f'{name}.{f}')
             if f == 'svg':
                 with open(p, 'w') as fh:
                     fh.write(self.svg())
             else:
                 with open(p, 'wb') as fh:
-                    fh.write(self.pdf())
+                    fh.write(self.png() if f == 'png' else self.pdf())
             written.append(p)
         return written
 

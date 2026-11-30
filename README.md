@@ -76,7 +76,7 @@ target/release/wods city data/export_Building.shp --tiles 24 --panels 8 \
 python3 blog/figures/city.py --format both
 ```
 
-`wods --help` lists the rest. [`blog/README.md`](blog/README.md) has the full
+`wods --help` lists the rest. [`docs/figures.md`](docs/figures.md) has the full
 recipe for every figure in the post.
 
 ## What the numbers mean

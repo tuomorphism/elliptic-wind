@@ -1,0 +1,15 @@
+title: Elliptic Wind
+description: "A Rust implementation of Walk on Decomposed Subdomains: Monte Carlo walks tabulate local solution operators on small tiles, a sparse deterministic solve couples them, and the result is wind through a Helsinki neighbourhood."
+tier: 1
+date: 2026-11-30
+image: blog/figures/city-streamlines.png
+tags:
+  - rust
+  - monte-carlo
+  - pde
+  - simulation
+links:
+  - label: Paper
+    url: https://doi.org/10.1145/3811340
+  - label: Project page
+    url: https://clementjambon.github.io/wods

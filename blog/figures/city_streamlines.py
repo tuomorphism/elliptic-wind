@@ -187,7 +187,7 @@ def main():
     ap.add_argument('--out', default=DEFAULT_OUT)
     ap.add_argument('--theme', default='auto', choices=['auto', 'light', 'dark'],
                     help='PDF has no media queries, so auto writes the light palette there')
-    ap.add_argument('--format', default='svg', choices=['svg', 'pdf', 'both'])
+    ap.add_argument('--format', default='svg', choices=['svg', 'pdf', 'png', 'both', 'all'])
     a = ap.parse_args()
     fig = city_streamlines(a.theme)
     if fig is None:

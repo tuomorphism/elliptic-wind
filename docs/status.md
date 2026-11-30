@@ -19,7 +19,7 @@ that went beyond the paper was moved to the **`extensions`** branch on
   - `wods-cli`: the `wods` binary (`viz`, `viz-tiled`, `footprints`).
 - **Blog figures:** `blog/figures/` draws the three the explainer uses — a
   flow net, the gradient field, and what the global operator does
-  (`blog/README.md`).
+  (`docs/figures.md`).
 - **Paper map:** `docs/paper-map.md` — section-by-section correspondence, the
   four remaining deviations, what is verified, and the open gaps. Read this first.
 - **Math walkthrough:** six PDFs in `docs/walkthrough/pdf/`. Parts 2, 4, 5 and 6

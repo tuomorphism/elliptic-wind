@@ -1,5 +1,8 @@
 # Blog figures
 
+Scripts live in `blog/figures/`. This file sits in `docs/` rather than beside
+them because the site's exporter treats every `blog/**/*.md` as a post.
+
 Seven figures for the explainer. Each carries its own key — line colours, a
 contour interval, a ticked colour bar — but no caption: the words belong in
 the post, around the image.
@@ -79,10 +82,21 @@ python3 blog/figures/wake.py --format both
 python3 blog/figures/panels.py --format both
 ```
 
-Output lands in `blog/figures/` (git-ignored). `--format svg|pdf|both`, `--out
-DIR`, `--theme auto|light|dark`. SVG follows the reader's light/dark setting
-and is the one a browser will inline in an `<img>`; PDF is single-theme, much
-smaller, and what LaTeX wants. Both come from the same drawing code in
-`svgkit.py`, which needs nothing outside the standard library.
+Output lands in `blog/figures/`. `--format svg|pdf|png|both|all`, `--out DIR`,
+`--theme auto|light|dark`.
 
-The prose lives in `wods-explainer.md`.
+* **PNG is the published form** and the only one committed, because the site's
+  exporter copies whatever the post links to and needs real files in the repo.
+  144 dpi, about 1300 px across, 1.6 MB for all seven. Truecolour rather than
+  `png256`: a palette halves the bytes but ghostscript dithers the
+  quantisation, and these figures are mostly flat bands, so the dither shows
+  as a crosshatch over every one. Needs `gs` on PATH.
+* **SVG** follows the reader's light/dark setting, but the vector forms run to
+  4.8 MB for the same seven, since they are tens of thousands of little
+  rectangles that a browser has to parse one at a time. Git-ignored.
+* **PDF** is single-theme and what LaTeX wants. Git-ignored.
+
+All three come from the same drawing code in `svgkit.py`, which needs nothing
+outside the standard library except `gs` for the raster.
+
+The prose lives in `blog/wods-explainer.md`.
