@@ -35,8 +35,12 @@ because it has nothing left to say.
   along the south-west edge, swung toward the east by the far side. Buildings
   are outlined rather than filled: 217 filled blocks at this scale read as a
   smear, and the shading already says where they are.
-* **city streamlines** (`city_streamlines.py`) — the same solve as the city
-  figure, read as streamlines instead of bands. Evenly spaced by Jobard and
+* **city flow net** (`city_streamlines.py`) — the same solve as the city
+  figure, read as streamlines over equipotentials instead of bands.
+  Equipotentials are contours of the potential at 40 m, the same marching
+  squares the flow net uses; a check on the drawn geometry puts the contour
+  tangents at a median 88.5° to the velocity, against the 90° the relation
+  demands. Evenly spaced by Jobard and
   Lefebvre's rule rather than seeded at the inflow, because lines released at
   the edge deflect around the built area as one block and leave the streets
   empty. The bilinear stencil threshold is dropped well below the flow net's,

@@ -38,7 +38,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from flow_net import trace  # noqa: E402
+from flow_net import contours, trace  # noqa: E402
 from svgkit import Fig, axes_box  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -57,6 +57,10 @@ TICK = 200
 # Drop stubs: a line shorter than this fraction of the box says nothing and
 # only adds clutter around the walls.
 MIN_LEN = 0.06
+# Metres between equipotentials. phi spans about 1250 across this box, so 40
+# gives a little over thirty of them, which is about the density the
+# streamlines sit at.
+STEP = 40.0
 
 
 def load(name):
@@ -73,12 +77,12 @@ def city_streamlines(theme):
         return None
     n, mn, mx = d['n'], d['min'], d['max']
     cells, h = d['field'], d['h']
-    pad, side, key = 10, 560, 46
+    pad, side, key = 10, 560, 64
     left, below = 34, 26
     W = pad * 2 + left + side + 40
     H = pad * 2 + side + below + key
-    f = Fig(W, H, 'Streamlines of a veering wind through 217 Helsinki building footprints, '
-                  'seeded along the southern and western inflow edges.', theme)
+    f = Fig(W, H, 'Flow net of a veering wind through 217 Helsinki building footprints: '
+                  'evenly spaced streamlines crossing equipotentials at right angles.', theme)
     x0 = pad + left
     sc = side / (mx[0] - mn[0])
     span = mx[0] - mn[0]
@@ -86,7 +90,17 @@ def city_streamlines(theme):
     def px(p):
         return x0 + (p[0] - mn[0]) * sc, pad + side - (p[1] - mn[1]) * sc
 
-    # Buildings first, filled, so the streets read as the gaps between them.
+    # Equipotentials first, under everything: phi is what the solver actually
+    # estimates, so these are the smooth family and the streamlines are the
+    # differentiated one. They meet at right angles wherever both are defined.
+    phi = [c[0] if c else None for c in cells]
+    lo = min(v for v in phi if v is not None)
+    hi = max(v for v in phi if v is not None)
+    levels = [lo + STEP * (k + 1) for k in range(int((hi - lo) / STEP))]
+    for a, b in contours(phi, n, h, mn, levels):
+        f.line(*px(a), *px(b), 's-det', 0.7, opacity=0.5)
+
+    # Buildings over them, filled, so the streets read as the gaps between.
     for o in d['obstacles']:
         f.poly([px(p) for p in o], 'f-paper', closed=True)
         f.poly([px(p) for p in o], 'bg-ink', closed=True)
@@ -157,10 +171,14 @@ def city_streamlines(theme):
     axes_box(f, x0, pad, side, mn[0], mx[0], list(range(t0, int(mx[0]) + 1, TICK)),
              xlabel='x (m)', ylabel='y (m)')
 
-    ky = pad + side + below + 22
-    f.line(x0 + 2, ky - 4, x0 + 30, ky - 4, 's-mc', 1.0, opacity=0.85)
-    f.text(x0 + 38, ky, f'{drawn} streamlines, spaced {D_SEP:.0f} m apart; '
-                        f'inflow {d["inflow_deg"]:.0f}°, veering {d["veer_deg"]:.0f}° east', 't-sm')
+    ky = pad + side + below + 20
+    f.line(x0 + 2, ky - 4, x0 + 30, ky - 4, 's-mc', 1.4)
+    f.text(x0 + 38, ky, f'{drawn} streamlines, {D_SEP:.0f} m apart', 't-sm')
+    xe = x0 + 250
+    f.line(xe, ky - 4, xe + 28, ky - 4, 's-det', 1.0)
+    f.text(xe + 36, ky, f'equipotentials, step {STEP:g} m', 't-sm')
+    f.text(x0 + 2, ky + 18, f'inflow {d["inflow_deg"]:.0f}° from the south-west, '
+                            f'veering {d["veer_deg"]:.0f}° east', 't-sm')
     return f
 
 
