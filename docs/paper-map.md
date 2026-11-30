@@ -50,26 +50,21 @@ The code keeps its own names for two of the paper's objects.
 | §7, Fig. 3 | Local geometry edits re-tabulate only the affected operators | `cache` module; `crates/wods-solver/tests/cache.rs` |
 | §7, Fig. 4 | Potential flow with Dirichlet values interpolated along the horizontal axis, streamlines traced on the computed field | `wods wind` (`crates/wods-cli/src/wind.rs`), one obstacle rather than a city; test `uniform_stream_past_a_cylinder` |
 | App. A | WoS/WoSt trajectories sample the Poisson kernel (martingale + optional stopping); hit counting is unbiased for panel mass | relied on, not re-proved |
+| §6.2 | Walk starts drawn by stratified sampling across each interface panel, with rejection of starts outside the subdomain | `StartRegion::Segment`, `Layout::unknown_region`, `tabulate` |
 | App. E | Alternative masking that keeps partially covered panels | **not implemented**; the simple masking of §6.2 is what runs |
 
 ## Where this still differs from the paper
 
-Four deviations, all recorded rather than hidden.
+Three deviations, all recorded rather than hidden.
 
-1. **Walks start at the panel centre, not at stratified points within the
-   panel.** The paper samples walk start points by stratified sampling inside
-   each panel (§6.2), so its rows average the exit distribution over the panel;
-   here every row is the exit distribution of the centre alone. That makes the
-   collocation bias first-order in the panel width rather than averaged out.
-   This is the most substantive remaining gap.
-2. **Rows are checked, not renormalised.** The paper renormalises each row of
+1. **Rows are checked, not renormalised.** The paper renormalises each row of
    `P` to sum to one, to absorb floating-point drift. Because exits are counted
    and every walk lands in exactly one panel, rows here sum to one by
    construction; `tabulated_rows_are_probability_distributions` asserts it to
    `1e-12` instead.
-3. **Rectangular tilings are allowed.** The paper uses `T × T`; `nx × ny` works
+2. **Rectangular tilings are allowed.** The paper uses `T × T`; `nx × ny` works
    here, and `ε` is divided by `max(nx, ny)`.
-4. **No benchmark suite.** The paper's convergence study across `T` and `B`
+3. **No benchmark suite.** The paper's convergence study across `T` and `B`
    (Fig. 11, 13) and its comparisons against WoSt, FEM and FDM at matched
    resolution are not reproduced. What exists is correctness testing against
    closed-form solutions, not a performance claim.
@@ -99,8 +94,14 @@ potentials of order 1 and 2.5 respectively.
 
 ## Open gaps
 
-* **Stratified start sampling** (deviation 1) is the first thing to fix if
-  accuracy matters.
+* **Stratified sampling is in, but its benefit is unmeasured.** Interface
+  panel starts are now stratified across the panel as in §6.2, which is what
+  the paper does. Averaged over eight seeds it changes nothing that can be
+  resolved: cylinder RMSE `2.26e-2` against `2.16e-2` for centre starts,
+  laplace `1.39e-2` against `1.43e-2`, with a standard error of the mean near
+  `1.3e-3` either way. That is the same noise floor that hides the
+  discretisation bias below, so a single run comparing the two schemes is
+  measuring its seed, not its scheme.
 * **The discretisation bias has not been isolated.** At practical sample counts
   the error is Monte Carlo noise, not panel bias: on a linear solution the
   panel RMSE stays near `4e-3` from `B = 2` to `B = 16` at 16k walks per

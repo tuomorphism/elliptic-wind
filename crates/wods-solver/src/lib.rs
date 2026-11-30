@@ -50,7 +50,7 @@ use std::{sync::Arc, time::Instant};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use wods_geom::{GeomError, Polygon, Vec2};
-use wods_mc::{McError, ScalarField, StreamKey, WalkConfig, estimate_transition};
+use wods_mc::{McError, ScalarField, StartRegion, StreamKey, WalkConfig, estimate_transition};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SolverError {
@@ -172,18 +172,23 @@ fn position_key(p: Vec2) -> u64 {
 fn tabulate(
     layout: &Layout,
     kind: DomainKind,
-    starts: &[Vec2],
+    starts: &[StartRegion],
     sig: u64,
     cfg: &SolverConfig,
 ) -> Result<DomainOperator, SolverError> {
     let domain = layout.domain(kind)?;
     let map = DomainExitMap { layout, domain: &domain };
     let walk = cfg.local_walk();
+    // The starts are stratified across each panel (§6.2), and a start that
+    // falls in an obstacle or inside the ε-shell is rejected. The stream key
+    // stays tied to the panel's centre, so it does not move with the samples
+    // and a cached row is still identified by its geometry.
+    let valid = |p: Vec2| layout.is_valid(p);
     let rows = starts
         .par_iter()
-        .map(|&pos| {
-            let key = StreamKey { run_seed: cfg.run_seed, tile_id: sig, query_id: position_key(pos) };
-            estimate_transition(&domain.boundary, &walk, pos, cfg.samples_per_panel, key, &map)
+        .map(|&start| {
+            let key = StreamKey { run_seed: cfg.run_seed, tile_id: sig, query_id: position_key(start.centre()) };
+            estimate_transition(&domain.boundary, &walk, start, &valid, cfg.samples_per_panel, key, &map)
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(DomainOperator { rows })
@@ -219,12 +224,15 @@ impl<'a> TiledSolver<'a> {
                 _ => groups.push((e, vec![id])),
             }
         }
-        let starts: Vec<Vec<Vec2>> =
-            groups.iter().map(|(_, ids)| ids.iter().map(|&id| layout.unknown_position(id)).collect()).collect();
+        let starts: Vec<Vec<StartRegion>> =
+            groups.iter().map(|(_, ids)| ids.iter().map(|&id| layout.unknown_region(id)).collect()).collect();
         let signatures: Vec<u64> = groups
             .iter()
             .zip(&starts)
-            .map(|((e, _), s)| combine(settings, layout.domain_signature(DomainKind::CoEdge(*e), s)))
+            .map(|((e, _), s)| {
+                let centres: Vec<Vec2> = s.iter().map(|r| r.centre()).collect();
+                combine(settings, layout.domain_signature(DomainKind::CoEdge(*e), &centres))
+            })
             .collect();
 
         cache.begin_solve();
@@ -309,8 +317,9 @@ impl<'a> TiledSolver<'a> {
     ) -> Result<(Arc<DomainOperator>, Vec<Option<Vec2>>), SolverError> {
         let kind = DomainKind::Tile(i, j);
         let points = self.layout.interior_points(i, j);
-        let starts: Vec<Vec2> = points.iter().flatten().copied().collect();
-        let sig = combine(self.settings, self.layout.domain_signature(kind, &starts));
+        let centres: Vec<Vec2> = points.iter().flatten().copied().collect();
+        let starts: Vec<StartRegion> = centres.iter().map(|&p| StartRegion::Point(p)).collect();
+        let sig = combine(self.settings, self.layout.domain_signature(kind, &centres));
         let op = match cache.get(sig) {
             Some(op) => op,
             None => {

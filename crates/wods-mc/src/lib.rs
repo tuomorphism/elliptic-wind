@@ -44,7 +44,7 @@ mod walk;
 
 pub use estimate::{Estimate, estimate_point, estimate_points};
 pub use rng::{StreamKey, walk_rng};
-pub use transition::{ExitContribution, ExitMap, TransitionRow, estimate_transition};
+pub use transition::{ExitContribution, ExitMap, StartRegion, TransitionRow, estimate_transition};
 pub use walk::{Exit, Problem, ScalarField, StepInfo, WalkConfig, WalkSample, first_passage, walk, walk_observed};
 
 use wods_geom::Vec2;

@@ -93,28 +93,20 @@ Four things these runs surfaced, all measured rather than reasoned.
 
 ## Open items, in order
 
-1. **Stratified start sampling.** The paper draws walk start points by
-   stratified sampling *within* each panel (§6.2); this code starts every walk
-   at the panel centre. That makes the collocation bias first-order in the panel
-   width instead of averaged over it. It is the largest remaining gap between
-   this implementation and the paper, and it is a contained change to
-   `TiledSolver::solve` / `tabulate`: draw `samples_per_panel` start points
-   inside the panel instead of reusing its centre, keeping the stream key tied
-   to the panel so determinism survives.
-2. **Isolate the discretisation bias.** At practical budgets the error is Monte
+1. **Isolate the discretisation bias.** At practical budgets the error is Monte
    Carlo noise, not panel bias: on a linear solution the panel RMSE stays near
    `4e-3` from `B = 2` to `B = 16` at 16k walks per panel, which is the noise
    floor. To see the bias, either push the sample count far higher on a small
    scene or average many seeds. Until then nothing can be said about how the
    error scales in `B`, which is the paper's central accuracy claim (Fig. 13).
-3. **G1: the minimum star radius.** `WalkConfig::min_star_radius` (`1e-4 ×`
+2. **G1: the minimum star radius.** `WalkConfig::min_star_radius` (`1e-4 ×`
    diagonal) can admit a silhouette point into the star, which is the biased
    configuration the silhouette rule exists to prevent. Never measured in
    isolation.
-4. **Benchmarks.** No FEM/FDM/WoSt comparison at matched resolution, and no
+3. **Benchmarks.** No FEM/FDM/WoSt comparison at matched resolution, and no
    sweep of the `N = T × B` trade-off (§6.3). Nothing here supports a relative
    performance claim.
-5. **Appendix E masking.** The paper offers an alternative that keeps panels
+4. **Appendix E masking.** The paper offers an alternative that keeps panels
    only partially inside the domain; the simple masking of §6.2 is what runs
    here, and the error concentrates exactly where the wall cuts the panels.
 
@@ -137,5 +129,22 @@ Four things these runs surfaced, all measured rather than reasoned.
   `wods-solver` was rewritten around piecewise-constant panels with exit
   binning, masking and the per-tile `ε/T`, as in §4.2 and §6.1–6.2.
   All of that is preserved on the `extensions` branch, at commit `b925450`.
+- **2026-11-30 — stratified start sampling (open item 1, closed).** Interface
+  panel starts are drawn by jittered stratification across the panel, with
+  rejection of starts that fall in an obstacle or inside the ε-shell, as in
+  §6.2. A row is now the panel's average rather than its midpoint's value,
+  which is what makes the piecewise-constant unknown the panel's `L²`
+  projection. Interior collocation points stay single points: they are
+  evaluation points rather than unknowns, and the velocity differences between
+  neighbours, which needs point values and not cell averages.
+  The stream key still comes from the panel centre, so caching and
+  reproducibility are untouched, and the jitter is drawn from each sample's own
+  stream, so rows stay bitwise independent of thread count.
+  **It did not measurably improve accuracy**, and the first single-run
+  comparison said it got 15% worse, which was the seed and not the scheme: the
+  jitter consumes draws ahead of the walk, so every walk changes. Over eight
+  seeds, cylinder `2.26e-2` against `2.16e-2`, laplace `1.39e-2` against
+  `1.43e-2`, standard error of the mean about `1.3e-3`. The change is in
+  because it is what the paper does, not because it paid off here.
 - **F2 (closed):** the replicate error-bar doc comment was corrected before the
   strip; the error bars themselves are now branch-only.

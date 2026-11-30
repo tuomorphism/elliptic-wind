@@ -68,7 +68,9 @@ pub fn run(tiles: usize, panels: usize, samples: u64, seed: u64, out: &Path) -> 
     let domain = layout.co_edge_domain(edge)?;
     let map = DomainExitMap { layout: &layout, domain: &domain };
     let key = StreamKey { run_seed: seed, tile_id: 0, query_id: 1 };
-    let row = estimate_transition(&domain.boundary, &cfg.local_walk(), row_at, samples * 8, key, &map)?;
+    let start = layout.unknown_region(row_panel);
+    let valid = |p: Vec2| layout.is_valid(p);
+    let row = estimate_transition(&domain.boundary, &cfg.local_walk(), start, &valid, samples * 8, key, &map)?;
     let targets: Vec<[f64; 3]> = row
         .weights
         .iter()

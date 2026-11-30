@@ -47,7 +47,7 @@
 use std::collections::HashMap;
 
 use wods_geom::{Boundary, Polygon, Vec2};
-use wods_mc::{ExitContribution, ExitMap, ScalarField};
+use wods_mc::{ExitContribution, ExitMap, ScalarField, StartRegion};
 
 use crate::SolverError;
 use crate::cache::{StableHasher, polygon_hash};
@@ -225,8 +225,9 @@ impl Layout {
     }
 
     /// A collocation point is usable if it is outside every obstacle and at
-    /// least `epsilon` from every wall (paper §6.2).
-    fn is_valid(&self, p: Vec2) -> bool {
+    /// least `epsilon` from every wall (paper §6.2). Also the rejection test
+    /// for stratified walk starts, which may land anywhere in a panel.
+    pub fn is_valid(&self, p: Vec2) -> bool {
         !self.in_obstacle(p) && self.wall_distance(p) >= self.epsilon
     }
 
@@ -291,6 +292,17 @@ impl Layout {
         self.panel[self.unknown_panel[id as usize]].centre
     }
 
+    /// The panel of global unknown `id`, as the segment its walks start
+    /// across. The paper stratifies the starts over the panel rather than
+    /// taking its midpoint (§6.2).
+    pub fn unknown_region(&self, id: u32) -> StartRegion {
+        let panel = &self.panel[self.unknown_panel[id as usize]];
+        let ((i0, j0), (i1, j1)) = self.edge_vertices(panel.edge);
+        let (a, b) = (self.vertex(i0, j0), self.vertex(i1, j1));
+        let (t0, t1) = (panel.index as f64 / self.panels as f64, (panel.index + 1) as f64 / self.panels as f64);
+        StartRegion::Segment { a: a + t0 * (b - a), b: a + t1 * (b - a) }
+    }
+
     /// The interface edge whose co-edge domain gives unknown `id` its equation.
     pub fn unknown_edge(&self, id: u32) -> usize {
         self.panel[self.unknown_panel[id as usize]].edge
@@ -299,6 +311,11 @@ impl Layout {
     /// Interior collocation points of tile `(i, j)`: the centres of its
     /// `B × B` subcells, with `None` for masked ones. Row-major from the
     /// bottom row, matching the tabulated operator's row order.
+    /// These stay single points, not panels. An interior point is a place the
+    /// solution is *evaluated*, not an unknown of the discretisation, and the
+    /// velocity is central differences between neighbours, which needs point
+    /// values rather than cell averages. Only the interface panels, which do
+    /// carry unknowns, get the stratified treatment of §6.2.
     pub fn interior_points(&self, i: usize, j: usize) -> Vec<Option<Vec2>> {
         let lo = self.vertex(i, j);
         let cell = self.tile / self.panels as f64;

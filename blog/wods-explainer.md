@@ -116,9 +116,7 @@ so that $e$ ends up in the interior of $\tilde{\Omega}_e$ rather than on its bou
 
 Walks started on the interface now have somewhere to go, and tallying where they land, panel by panel, is exactly the row from the previous section. The difference is that the row is now local, since every panel it can reach lies on the outline of those two tiles, so the walks are short and the matrix comes out sparse.
 
-There is plenty more to the discretization than this: picking the two resolutions, dropping panels that fall inside obstacles, stopping the walks in a shell around the boundary instead of exactly on it [5]. However, all of these are implementation details we prefer to leave to the experts of the paper.
-
-Practically speaking, both this implementation and the paper use a square tiling approach to the domain. However, as stressed in the paper, the method does generalize to practically any sensible tessellation procedure.
+There is plenty more to the discretization than this: picking the two resolutions, dropping panels that fall inside obstacles, stopping the walks in a shell around the boundary instead of exactly on it [5]. However, all of these are implementation details we prefer to leave to the experts of the paper. Practically speaking, both this implementation and the paper use a square tiling approach to the domain. However, as stressed in the paper, the method does generalize to practically any sensible tessellation procedure.
 
 
 ## The global operator
@@ -160,6 +158,15 @@ The flow net at the top is a fairly flattering view, since the potential is the 
 
 Blue is slower than the free stream and ochre is faster. The large-scale structure is the same thing the flow net showed, stagnation in front of and behind each obstacle and acceleration above and below, but now the Monte Carlo estimation is visible underneath it.
 
+# Real-world example
+
+To take an example from the real-world, here we have computed the toy model result for a specific neighbourhood of Lauttasaari, Helsinki. We have made the boundary condition such that windflow is from the south-west, with a minor eastward bend as we travel.
+
+Formally, let's make the boundary condition ....
+
+
+We can see in action how the solver behaves 
+
 # References
 
 [1] C. Jambon, M. S. Nabizadeh, and M. Konaković Luković. Walk on Decomposed Subdomains: A Hybrid Monte Carlo–Deterministic Solver for Elliptic PDEs. *ACM Transactions on Graphics*, 45(4), Article 132, July 2026. [doi:10.1145/3811340](https://doi.org/10.1145/3811340). [Project page](https://clementjambon.github.io/wods).
@@ -175,3 +182,7 @@ Blue is slower than the free stream and ochre is faster. The large-scale structu
 [6] J. G. Kemeny and J. L. Snell. *Finite Markov Chains*. Springer, 1976.
 
 [7] P. G. Doyle and J. L. Snell. *Random Walks and Electric Networks*. Carus Mathematical Monographs 22, Mathematical Association of America, 1984.
+
+### Disclaimer
+
+This is blog post and my implementation are a small weekend-project, therefore they might not accurately reflect the original paper implementation exactly. For a more thorough implementation and technical specification, please refer to the original published articles.
