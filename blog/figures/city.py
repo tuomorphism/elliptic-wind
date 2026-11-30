@@ -76,9 +76,21 @@ def city(theme):
         return x0 + (p[0] - mn[0]) * sc, pad + side - (p[1] - mn[1]) * sc
 
     def ratio(k):
-        """Solved speed over the far field's speed at the same point."""
+        """Solved speed over the far field's speed at the same point.
+
+        `None` wherever the difference stencil is not fully central, which is
+        the ring of cells against a wall and against the box. Those report
+        speeds far above anything in the flow, and every statistic the solver
+        prints already drops them, so shading them here would draw a bright
+        halo round every building that is the differencing and not the wind.
+        """
         c = cells[k]
         if not c:
+            return None
+        i, j = k % n, k // n
+        if not (0 < i < n - 1 and 0 < j < n - 1):
+            return None
+        if not all(cells[b] for b in (k - 1, k + 1, k - n, k + n)):
             return None
         s = math.hypot(far[k][1], far[k][2])
         return math.hypot(c[1], c[2]) / s if s > 1e-12 else None

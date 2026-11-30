@@ -23,7 +23,7 @@ $$
 \end{aligned}
 $$
 
-where the boundary is split into two parts: $\partial \Omega_D$, the outer frame of the domain where we prescribe the values ourselves, and $\partial \Omega_N$, the obstacles sitting inside it. For simplicity, we take that the domain is a square $[0, L_x] \times [0, L_y]$, with lower left coordinate at the origin $(0, 0)$, and $\Omega$ is that square with the obstacles cut out of it.
+where the boundary is split into two parts: $\partial \Omega_D$, the outer frame of the domain where we prescribe the values ourselves, and $\partial \Omega_N$, the obstacles sitting inside it. For simplicity, we take that the domain is a square $[0, L_1] \times [0, L_2]$, with lower left coordinate at the origin $(0, 0)$, and $\Omega$ is that square with the obstacles cut out of it. We write $x = (x_1, x_2)$ throughout, so a point and its two coordinates carry the same letter.
 
 Interpreted physically, the equations state that the wind is streaming around obstacles, with no vortices. Furthermore, the amount of fluid stays constant, and outside of the domain the fluid behaves in a very simple manner, stated by our boundary condition. Realistically, this toy model does not model an actual wind flow, but it serves as a good macro-level approximation of wind, let's say around large buildings, streets, and across the sea.
 
@@ -33,7 +33,13 @@ The right panel is how a real fluid actually behaves, the flow separates near th
 
 # A first look at the result
 
-Before getting into the details of the paper, here is what the implemented solver produces. A uniform stream enters from the left, so $f(x) = U \cdot x$ on the outer frame, and we put a circle in one domain and a square in the other.
+Before getting into the details of the paper, here is what the implemented solver produces. Let $U \in \mathbb{R}^2$ be a constant free-stream velocity, and prescribe on the outer frame
+
+$$
+f(x) = U \cdot x = U_1 x_1 + U_2 x_2
+$$
+
+where $U \cdot x$ is the ordinary dot product of the velocity with the position. This is what makes the stream uniform: $\nabla (U \cdot x) = U$, so with the obstacles taken away the wind would be exactly $U$ at every point of the domain. Here we take $U = (1, 0)$, so the wind enters from the left at unit speed, and we put a circle in one domain and a square in the other.
 
 ![Flow nets past a circle and a square: streamlines in blue, equipotentials in ochre](figures/flow-net.svg)
 
@@ -150,22 +156,44 @@ $$
 
 The first is one sparse solve for the entire domain. The second is a small matrix-vector product per tile, independent of every other tile, and the only part that has to be redone if we want the solution somewhere we did not ask for it before.
 
-# What it costs in practice
+# The tradeoff
 
-The flow net at the top is a fairly flattering view, since the potential is the quantity the solver estimates and it comes out smooth. The wind speed is a different matter, because to get it we have to take differences of $\phi$, and differencing amplifies whatever noise is in there.
+The flow net at the top is a fairly nice view, since the potential $\phi$ is the quantity the solver estimates and it comes out smooth. The wind speed, formally $\|\nabla \phi\|$, is a different matter, because to get it we have to compute the gradient of $\phi$ numerically, amplifying any noise we have in the estimated potential.
 
 ![Wind speed past a circle and a square, banded about the free stream](figures/gradient-field.svg)
 
-Blue is slower than the free stream and ochre is faster. The large-scale structure is the same thing the flow net showed, stagnation in front of and behind each obstacle and acceleration above and below, but now the Monte Carlo estimation is visible underneath it.
+Blue is slower than the free stream and ochre is faster. The large-scale structure is the same thing the flow net showed, stagnation in front of and behind each obstacle and acceleration above and below, but now the Monte Carlo-based estimation is visible underneath it as noise.
 
 # Real-world example
 
-To take an example from the real-world, here we have computed the toy model result for a specific neighbourhood of Lauttasaari, Helsinki. We have made the boundary condition such that windflow is from the south-west, with a minor eastward bend as we travel.
+To take an example from the real-world, here we have computed the toy model result for a specific neighbourhood of Lauttasaari, Helsinki. We have made the boundary condition such that windflow is from the south-west, with an eastward bend as we travel.
 
-Formally, let's make the boundary condition ....
+The footprints are the city's own, from the 3D models of Helsinki [8]: CityGML building objects at level of detail 1, already in metres, covering 249 buildings over about 1177 by 869 metres. They were built between 1837 and 2026, four storeys and 17 metres tall at the median, and most of them are housing. Fourteen carry a demolition date and we have kept those too, since what we want is a plausible street layout rather than a register of what stands today. Walls closer than half a metre are merged before solving, which turns the 249 footprints into 217 obstacles with 2924 vertices between them.
 
+It is worth saying plainly what we throw away. The model is three-dimensional and carries a height for every building, and our solver is not. Each outline gets extruded without limit, so a 29 metre tower and a 5 metre shed block the wind identically, and nothing ever passes over a roof.
 
-We can see in action how the solver behaves 
+Formally, let's make the boundary condition bend. Take the box square, $L_1 = L_2 = L$, and prescribe
+
+$$
+f(x) = x_1 \cos \alpha + x_2 \sin \alpha - \kappa \, \frac{x_1 x_2}{L},
+\qquad \alpha = 45^\circ, \quad \kappa = 0.492
+$$
+
+Drop the last term and this is exactly the $U \cdot x$ from before, with $U = (\cos \alpha, \sin \alpha)$ a unit stream rotated to blow north-east. The cross term is what bends it, and we can afford it because $\Delta (x_1 x_2) = 0$, so the data is still the trace of a harmonic field rather than something we invented on the boundary. That is what lets us read the picture at all: with the buildings taken away the solver hands this field back to us, so whatever departs from it is the neighbourhood's doing. The wind the condition describes is
+
+$$
+\nabla f(x) = \left( \cos \alpha - \kappa \frac{x_2}{L}, \ \ \sin \alpha - \kappa \frac{x_1}{L} \right)
+$$
+
+blowing at $45^\circ$ in the south-west corner and turning clockwise to $25^\circ$ by the eastern edge.
+
+![A veering wind through the building footprints of Lauttasaari, shaded by speed against the far field](figures/city.svg)
+
+We can see in action how the solver behaves. With $T = 24$ and $B = 8$ the collocation grid is $N = 192$ cells of about 7 metres, which separates the buildings but does not resolve a courtyard, and 94% of the grid points land in the open. The 8262 interface panels took four minutes to tabulate at 4096 walks each, and the interior operators another sixteen.
+
+The shading is speed divided by the far-field speed at the same point rather than speed itself, since the inflow is not uniform and plain speed would mostly draw the boundary condition back at us. Against that reference the open ground sits at 0.93, two fifths of the neighbourhood falls below 0.9, and only a twentieth is pushed above 1.15. The arrows are the solved direction, and they are what shows the bend: along a band through the middle of the map they run at $62^\circ$ in the west and $34^\circ$ in the east.
+
+There is one thing here that the cylinder at the top could not show us. Stagnation sits on both sides of a building almost equally, with a median ratio of 0.72 in the lee against 0.82 in front, next to 0.93 out in the open. A real wind would leave a long slow wake behind each block and very little in front of it. This is the same missing wake we started the post with, except now it is in a real street layout instead of a drawing.
 
 # References
 
@@ -183,6 +211,9 @@ We can see in action how the solver behaves
 
 [7] P. G. Doyle and J. L. Snell. *Random Walks and Electric Networks*. Carus Mathematical Monographs 22, Mathematical Association of America, 1984.
 
-### Disclaimer
+[8] *3D models of Helsinki*. Maintainer: City of Helsinki (Helsingin kaupunginkanslia). Downloaded from [Helsinki Region Infoshare](https://hri.fi/) on 29.11.2026 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-This is blog post and my implementation are a small weekend-project, therefore they might not accurately reflect the original paper implementation exactly. For a more thorough implementation and technical specification, please refer to the original published articles.
+---
+__Disclaimer__
+
+This is blog post and my implementation are a small weekend-project, therefore they might not reflect the original paper exactly. For a more thorough implementation and technical specification, please refer to the original published articles.
