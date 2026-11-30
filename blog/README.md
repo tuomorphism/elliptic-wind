@@ -1,6 +1,6 @@
 # Blog figures
 
-Six figures for the explainer. Each carries its own key — line colours, a
+Seven figures for the explainer. Each carries its own key — line colours, a
 contour interval, a ticked colour bar — but no caption: the words belong in
 the post, around the image.
 
@@ -35,6 +35,14 @@ because it has nothing left to say.
   along the south-west edge, swung toward the east by the far side. Buildings
   are outlined rather than filled: 217 filled blocks at this scale read as a
   smear, and the shading already says where they are.
+* **city streamlines** (`city_streamlines.py`) — the same solve as the city
+  figure, read as streamlines instead of bands. Evenly spaced by Jobard and
+  Lefebvre's rule rather than seeded at the inflow, because lines released at
+  the edge deflect around the built area as one block and leave the streets
+  empty. The bilinear stencil threshold is dropped well below the flow net's,
+  since at 7 m cells nearly every point between two buildings has a masked
+  neighbour; the cost is that lines close to a wall are steered by one-sided
+  differences, so they are indicative rather than quantitative there.
 * **markov** (`markov.py`) — what the global operator does: one row of `P` on
   the left, the probabilities a single interface panel hands to the panels
   around it, every target inside the two tiles sharing that interface; one
@@ -60,6 +68,7 @@ python3 blog/figures/markov.py --format both
 target/release/wods city data/export_Building.shp --tiles 24 --panels 8 \
     --samples 512 --out out/city.json
 python3 blog/figures/city.py --format both
+python3 blog/figures/city_streamlines.py --format both
 
 # the two schematics need no inputs at all
 python3 blog/figures/wake.py --format both

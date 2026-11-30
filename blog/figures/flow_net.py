@@ -80,8 +80,14 @@ def contours(phi, n, h, mn, levels):
     return segs
 
 
-def trace(cells, n, h, mn, start, step, max_len):
-    """RK2 streamline through the velocity grid, by bilinear sampling."""
+def trace(cells, n, h, mn, start, step, max_len, min_weight=0.6):
+    """RK2 streamline through the velocity grid, by bilinear sampling.
+
+    `min_weight` is how much of the four-corner stencil has to be in the flow
+    before a sample counts. The default stops a line well clear of a wall,
+    which is what the open scenes want. A dense scene needs it lower, or
+    every line ends at the first building it passes: see city_streamlines.py.
+    """
     def sample(p):
         gx, gy = (p[0] - mn[0]) / h - 0.5, (p[1] - mn[1]) / h - 0.5
         i, j = int(math.floor(gx)), int(math.floor(gy))
@@ -94,7 +100,7 @@ def trace(cells, n, h, mn, start, step, max_len):
                 acc[0] += w * cells[b * n + a][1]
                 acc[1] += w * cells[b * n + a][2]
                 wsum += w
-        return (acc[0] / wsum, acc[1] / wsum) if wsum > 0.6 else None
+        return (acc[0] / wsum, acc[1] / wsum) if wsum > min_weight else None
 
     pts, p = [start], start
     for _ in range(max_len):

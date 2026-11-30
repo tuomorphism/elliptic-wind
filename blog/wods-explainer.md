@@ -193,6 +193,12 @@ We can see in action how the solver behaves. With $T = 24$ and $B = 8$ the collo
 
 The shading is speed divided by the far-field speed at the same point rather than speed itself, since the inflow is not uniform and plain speed would mostly draw the boundary condition back at us. Against that reference the open ground sits at 0.93, two fifths of the neighbourhood falls below 0.9, and only a twentieth is pushed above 1.15. The arrows are the solved direction, and they are what shows the bend: along a band through the middle of the map they run at $62^\circ$ in the west and $34^\circ$ in the east.
 
+The same solve reads differently as streamlines, which answer where the air goes rather than how fast it is moving.
+
+![Streamlines of the same solve, spaced evenly and traced through the velocity grid](figures/city-streamlines.svg)
+
+These are traced through the same velocity grid, spaced 17 metres apart so that the streets get lines of their own. Seeding them only along the inflow edges does not work here, since the built area deflects those lines around itself as a single block and leaves the inside empty. What the lines show is the air funnelling along the gaps between the rows and crowding where two blocks nearly meet, and the slow turn eastward that the arrows in the previous figure also carry.
+
 There is one thing here that the cylinder at the top could not show us. Stagnation sits on both sides of a building almost equally, with a median ratio of 0.72 in the lee against 0.82 in front, next to 0.93 out in the open. A real wind would leave a long slow wake behind each block and very little in front of it. This is the same missing wake we started the post with, except now it is in a real street layout instead of a drawing.
 
 # References
